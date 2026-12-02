@@ -19,7 +19,7 @@ run at a constant rate. All other settings are the `configs/base.yaml` defaults 
 | Kept checkpoints | `checkpoints_per_epoch: 8`: 32 checkpoints, one every 1/8 epoch of tokens |
 | hp_dev evaluation | `eval_every_epochs: 0.125`: at the same steps as the checkpoints |
 | Expected time (A6000) | about 13–14 hours of training plus about 20 minutes of evaluation |
-| Disk | about 4 GB of adapters (about 127 MB each at rank 32) |
+| Disk | about 8.5 GB of adapters (about 264 MB each at rank 32) |
 
 The budget is 4 epochs because the model is expected to converge within that time. The sweep reached most of
 its gain within a quarter of an epoch. Eight checkpoints per epoch keep that early part of the curve resolved.
@@ -29,7 +29,32 @@ kept checkpoint (and the base model) on the held-out test sets afterwards. Tempe
 abstention threshold is chosen on `thresh`.
 
 **Sanity check:** the first 1/4 epoch uses the same settings and seed as the sweep trial `lr5e-05_r32`. The
-1/4-epoch hp_dev evaluation should land close to that trial's accuracy 0.683 and NLL 0.791.
+1/4-epoch hp_dev evaluation should land close to that trial's accuracy 0.683 and NLL 0.791. (It landed at 0.672
+and 0.802: close, though not identical.)
+
+## Run statistics
+
+The run `main-answer-only` finished on 2026-12-02 in one Slurm job on an NVIDIA RTX A6000 (W&B run `2mvmtb6m`,
+commit `8c90b9c`, clean working tree, no resumes). The figures come from the final checkpoint's `metadata.json`,
+the training log and `sacct`.
+
+| | Value |
+|---|---|
+| Training data | 4 epochs: 19,772 optimizer steps, 632,584 examples, 47,445,804 tokens (11.86M per epoch) |
+| Slurm job, start to end | 12 h 18 min |
+| GPU-hours (training process) | 12.29 |
+| Training only | 11.81 hours (about 2.95 hours per epoch) |
+| Everything else | 0.48 hours: model loading, 32 hp_dev evaluations, checkpoint saving |
+| Throughput (A6000, training time only) | **1,116 tokens/s**, about 14.9 questions/s, 0.47 optimizer steps/s |
+| Peak GPU memory | 20.10 GB |
+| Kept checkpoints | 32, one every 1/8 epoch; the last is the final checkpoint at step 19,772 |
+| Checkpoint size | 264 MB each (252 MiB), almost all of it the rank-32 adapter. 8.46 GB in total (7.9 GiB) |
+
+Throughput is non-padding tokens divided by training time, the same definition as `tokens_seen`. It was faster
+than the sweep's 950–1,030 tokens/s on the same kind of GPU. These are A6000 numbers. The L4 equivalent needs
+the throughput measured on the L4 (#27): L4-hours = tokens ÷ L4 tokens/s ÷ 3600.
+
+The rolling resume state (`resume.pt`, about 380 MB) is deleted at the end of the run and is not included above.
 
 ## Targets
 

@@ -85,7 +85,7 @@ the 151,936-entry vocabulary from being materialized for every position.
 - **Kept (evaluated) checkpoints:** `checkpoints_per_epoch` of them per epoch, evenly spaced in tokens
   (the first optimizer step at or past each `j / checkpoints_per_epoch` epoch of tokens), plus one at the end of
   the run. The default is 1; the main run uses 8 (32 checkpoints over 4 epochs, see
-  [main_run.md](main_run.md)). Each costs about 127 MB at rank 32, plus an evaluation.
+  [main_run.md](main_run.md)). Each costs about 264 MB at rank 32, plus an evaluation.
 - Each is a folder `step-XXXXXX/` holding the LoRA adapter (`adapter_model.safetensors`, `adapter_config.json`)
   and `metadata.json`: step, epoch (float), `tokens_seen`, examples seen, GPU-hours, training-only hours,
   wall-clock hours since the run started, GPU name, W&B run id, the resolved config, git commit and dirty flag,
@@ -176,7 +176,8 @@ trial. The 9 trials and the baseline evaluation take **about 7.5–8 hours** in 
 2-day limit.
 
 **Projected main run (A6000):** 4 epochs are 47.4M tokens, so **about 13–14 hours** of training at 950–1,030
-tokens/s, plus about 20 minutes for 32 hp_dev evaluations. That is within `train.sbatch`'s 3-day limit, and a
+tokens/s, plus about 20 minutes for 32 hp_dev evaluations. **Actual:** 11.8 hours of training at 1,116 tokens/s,
+12.3 GPU-hours in total (see [main_run.md](main_run.md#run-statistics)). That is within `train.sbatch`'s 3-day limit, and a
 resubmit resumes it if needed.
 
 ## L4-equivalent cost
