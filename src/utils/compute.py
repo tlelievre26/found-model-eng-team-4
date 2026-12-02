@@ -59,37 +59,39 @@ def cost_to_tokens(
     return int(hours * 3600 * tokens_per_sec)
 
 
-def count_tokens(examples, tokenizer, format_example):
-    """Count non-padding tokens using the shared training formatter.
 
-    format_example should produce the exact tokenizable training input.
+def count_tokens(examples, tokenizer, format_example):
+    """Count non-padding tokens with training-compatible tokenization.
+
+    format_example returns either the shared training chat messages
+    or an already-rendered training string.
     """
     total = 0
     count = 0
 
     for example in examples:
         formatted = format_example(example)
+
         if isinstance(formatted, str):
-            encoded = tokenizer(
-                formatted,
-                padding=False,
-                truncation=False,
-            )
+            text = formatted
         else:
-            # Chat-message representation used by a chat template.
-            encoded = tokenizer.apply_chat_template(
+            text = tokenizer.apply_chat_template(
                 formatted,
-                tokenize=True,
+                tokenize=False,
                 add_generation_prompt=False,
             )
 
-        if isinstance(encoded, dict):
-            if "attention_mask" in encoded:
-                n = sum(encoded["attention_mask"])
-            else:
-                n = len(encoded["input_ids"])
+        encoded = tokenizer(
+            text,
+            add_special_tokens=False,
+            padding=False,
+            truncation=False,
+        )
+
+        if "attention_mask" in encoded:
+            n = sum(encoded["attention_mask"])
         else:
-            n = len(encoded)
+            n = len(encoded["input_ids"])
 
         total += n
         count += 1
