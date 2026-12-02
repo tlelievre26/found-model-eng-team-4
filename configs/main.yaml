@@ -1,8 +1,9 @@
-# Main answer-only QLoRA run. The epoch budget and the checkpoint spacing are still to be settled
-# (docs/tuning_setup.md). Set learning_rate and lora_rank to the values the team picks from the sweep.
+# Main answer-only QLoRA run. The choices and their reasons are in docs/main_run.md.
 base: base.yaml
 run_name: main-answer-only
-epochs: 6.0
-checkpoints_per_epoch: 1
+learning_rate: 5.0e-5          # sweep winner by hp_dev NLL (sweep-v1)
+lora_rank: 32
+epochs: 4.0
+checkpoints_per_epoch: 8       # 32 kept checkpoints, one every 1/8 epoch of tokens
 eval_split: medmcqa:hp_dev
-eval_every_epochs: 1.0
+eval_every_epochs: 0.125       # the same points as the checkpoints

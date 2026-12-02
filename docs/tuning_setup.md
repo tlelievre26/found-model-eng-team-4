@@ -44,7 +44,7 @@ the group).
 | LoRA dropout | 0.05 | |
 | Optimizer | paged 8-bit AdamW (bitsandbytes), weight decay 0 | Small optimizer state; paging avoids out-of-memory spikes |
 | Gradient clipping | 1.0 (global norm) | |
-| Learning rate schedule | linear warmup for `warmup_steps: 100`, then **constant** | Warmup in *steps*, not a ratio: with a ratio the 1,236-step trials and the ~30,000-step main run would warm up for very different lengths, and the best learning rate might not carry over. A constant rate after warmup means a checkpoint midway through the main run is trained the same way as a trial |
+| Learning rate schedule | linear warmup for `warmup_steps: 100`, then **constant** | Warmup in *steps*, not a ratio: with a ratio the 1,236-step trials and the ~19,800-step main run would warm up for very different lengths, and the best learning rate might not carry over. A constant rate after warmup means a checkpoint midway through the main run is trained the same way as a trial |
 | Batch | 4 per micro-batch × 8 accumulation steps = **32 questions per optimizer step** | Chosen for simplicity and a guaranteed memory fit over throughput: even the worst possible micro-batch (4 × 512 tokens) fits in the L4's 24 GB without gradient checkpointing (measured below). Batch 16 × 2 ran about twice as fast, but its long-tail batches needed more than 47 GiB |
 | Max length | 512 tokens | The longest MedMCQA train example is 472 tokens with the chat template. Nothing is truncated: a longer example stops training with an error |
 | Loss | cross-entropy on the **answer-letter token only** | Every other label is -100. The supervised token is the same one the wrapper (`src/models/qwen.py`) reads at evaluation |
@@ -84,9 +84,8 @@ the 151,936-entry vocabulary from being materialized for every position.
 
 - **Kept (evaluated) checkpoints:** `checkpoints_per_epoch` of them per epoch, evenly spaced in tokens
   (the first optimizer step at or past each `j / checkpoints_per_epoch` epoch of tokens), plus one at the end of
-  the run. With the default of 1, the main run keeps one checkpoint at the end of each epoch. **Revisit this for
-  the main run:** to see where each metric plateaus, 2–4 per epoch (12–24 checkpoints over 6 epochs) is probably
-  more useful. Each costs a few hundred MB and an evaluation.
+  the run. The default is 1; the main run uses 8 (32 checkpoints over 4 epochs, see
+  [main_run.md](main_run.md)). Each costs about 127 MB at rank 32, plus an evaluation.
 - Each is a folder `step-XXXXXX/` holding the LoRA adapter (`adapter_model.safetensors`, `adapter_config.json`)
   and `metadata.json`: step, epoch (float), `tokens_seen`, examples seen, GPU-hours, training-only hours,
   wall-clock hours since the run started, GPU name, W&B run id, the resolved config, git commit and dirty flag,
@@ -125,8 +124,8 @@ sbatch scripts/slurm/train.sbatch configs/smoke.yaml
 sbatch scripts/slurm/train.sbatch configs/smoke.yaml run_name=smoke-r32 lora_rank=32
 # the sweep (baseline + 9 trials)
 sbatch scripts/slurm/sweep.sbatch configs/sweep.yaml
-# the main run, after the team has chosen the hyperparameters and the budget
-sbatch scripts/slurm/train.sbatch configs/main.yaml learning_rate=1e-4 lora_rank=16
+# the main run (settings in configs/main.yaml, reasons in docs/main_run.md)
+sbatch scripts/slurm/train.sbatch configs/main.yaml
 ```
 
 Without Slurm (e.g. on the L4 VM): `python scripts/train.py --config configs/smoke.yaml [key=value ...]` and
@@ -176,8 +175,8 @@ training. Add two hp_dev evaluations (about 1 minute) and startup (about 1 minut
 trial. The 9 trials and the baseline evaluation take **about 7.5–8 hours** in one job, within `sweep.sbatch`'s
 2-day limit.
 
-**Projected main run (A6000):** 6 epochs are 71.2M tokens, so **about 19–21 hours** of training at 950–1,030
-tokens/s, plus about 4 minutes for six hp_dev evaluations. That is within `train.sbatch`'s 3-day limit, and a
+**Projected main run (A6000):** 4 epochs are 47.4M tokens, so **about 13–14 hours** of training at 950–1,030
+tokens/s, plus about 20 minutes for 32 hp_dev evaluations. That is within `train.sbatch`'s 3-day limit, and a
 resubmit resumes it if needed.
 
 ## L4-equivalent cost
