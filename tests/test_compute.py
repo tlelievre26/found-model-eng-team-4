@@ -4,7 +4,6 @@ import pytest
 from src.utils.compute import (
     tokens_to_cost,
     cost_to_tokens,
-    count_tokens,
 )
 
 
@@ -33,25 +32,3 @@ def test_invalid_input():
 
     with pytest.raises(ValueError):
         cost_to_tokens(tokens_per_sec=500)
-
-
-def test_count_tokens():
-    class FakeTokenizer:
-        def __call__(self, text, **kwargs):
-            words = text.split()
-            return {
-                "input_ids": list(range(len(words))),
-                "attention_mask": [1] * len(words),
-            }
-
-    examples = [{"text": "one two three"}, {"text": "four five"}]
-
-    result = count_tokens(
-        examples,
-        FakeTokenizer(),
-        format_example=lambda x: x["text"],
-    )
-
-    assert result["total_tokens"] == 5
-    assert result["mean_tokens"] == 2.5
-    assert result["num_examples"] == 2

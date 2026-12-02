@@ -179,6 +179,8 @@ sbatch scripts/slurm/sweep.sbatch configs/sweep.yaml
 
 ## MedMCQA Training Compute Estimate (Issue #13)
 
+These numbers were computed after the fact, as part of #13, separately from the training pipeline (#7). The sweep and main-run budgets in `configs/` were set before them and did not use them.
+
 Token counts were computed using the deduplicated MedMCQA training split, the shared `build_messages(ex, include_answer=True)` formatter, and the Qwen3-4B-Instruct-2507 tokenizer.
 
 | Metric | Value |

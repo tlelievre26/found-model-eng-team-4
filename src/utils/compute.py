@@ -1,28 +1,7 @@
 
 """Training token and GPU cost estimates."""
 
-import ast
-from pathlib import Path
-
-
-def _load_default_gpu_price() -> float:
-    """Read the GPU price without importing training dependencies."""
-    path = Path(__file__).with_name("wandb_logging.py")
-    tree = ast.parse(path.read_text())
-
-    for node in tree.body:
-        if isinstance(node, ast.Assign):
-            if any(
-                isinstance(target, ast.Name)
-                and target.id == "DEFAULT_GPU_HOURLY_USD"
-                for target in node.targets
-            ):
-                return float(ast.literal_eval(node.value))
-
-    raise RuntimeError("GPU hourly price constant not found")
-
-
-DEFAULT_GPU_HOURLY_USD = _load_default_gpu_price()
+from src.utils.wandb_logging import DEFAULT_GPU_HOURLY_USD
 
 
 def tokens_to_cost(
@@ -57,47 +36,3 @@ def cost_to_tokens(
 
     hours = gpu_hours if gpu_hours is not None else usd / gpu_hourly_usd
     return int(hours * 3600 * tokens_per_sec)
-
-
-
-def count_tokens(examples, tokenizer, format_example):
-    """Count non-padding tokens with training-compatible tokenization.
-
-    format_example returns either the shared training chat messages
-    or an already-rendered training string.
-    """
-    total = 0
-    count = 0
-
-    for example in examples:
-        formatted = format_example(example)
-
-        if isinstance(formatted, str):
-            text = formatted
-        else:
-            text = tokenizer.apply_chat_template(
-                formatted,
-                tokenize=False,
-                add_generation_prompt=False,
-            )
-
-        encoded = tokenizer(
-            text,
-            add_special_tokens=False,
-            padding=False,
-            truncation=False,
-        )
-
-        if "attention_mask" in encoded:
-            n = sum(encoded["attention_mask"])
-        else:
-            n = len(encoded["input_ids"])
-
-        total += n
-        count += 1
-
-    return {
-        "total_tokens": total,
-        "mean_tokens": total / count if count else 0.0,
-        "num_examples": count,
-    }
