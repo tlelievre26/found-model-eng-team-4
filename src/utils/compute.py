@@ -1,7 +1,28 @@
 
 """Training token and GPU cost estimates."""
 
-from src.utils.wandb_logging import DEFAULT_GPU_HOURLY_USD
+import ast
+from pathlib import Path
+
+
+def _load_default_gpu_price() -> float:
+    """Read the GPU price without importing training dependencies."""
+    path = Path(__file__).with_name("wandb_logging.py")
+    tree = ast.parse(path.read_text())
+
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            if any(
+                isinstance(target, ast.Name)
+                and target.id == "DEFAULT_GPU_HOURLY_USD"
+                for target in node.targets
+            ):
+                return float(ast.literal_eval(node.value))
+
+    raise RuntimeError("GPU hourly price constant not found")
+
+
+DEFAULT_GPU_HOURLY_USD = _load_default_gpu_price()
 
 
 def tokens_to_cost(
