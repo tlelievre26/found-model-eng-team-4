@@ -39,15 +39,15 @@ above the untuned base model measured the same way on the same split.
 | Metric | Target | Estimate from hp_dev |
 |---|---|---|
 | Accuracy | base model + 15 points | base 0.603 → about 0.75 |
-| ECE (15 bins, before temperature scaling) | ≤ 0.030 | sweep trial: 0.029 at 1/4 epoch |
+| ECE (15 bins, before temperature scaling) | ≤ 0.035 | sweep trial: 0.029 at 1/4 epoch |
 | Selective accuracy at 80% coverage | base model + 15 points | base 0.669 → about 0.82 |
 
 **Rationale.**
 - **Accuracy.** The sweep gained 8 points in a quarter of an epoch, so 15 points is a reasonable goal for a
   4-epoch run.
 - **ECE.** The sweep trial was already at 0.029 after a quarter of an epoch. Calibration can get worse as
-  training continues, so the goal is for ECE to stay at that level. ECE after temperature scaling is reported
-  alongside it.
+  training continues, so the goal is for ECE to stay near that level. The target allows 0.006 above the sweep
+  value as a margin for sampling noise (see Notes). ECE after temperature scaling is reported alongside it.
 - **Selective accuracy.** The same +15 points as accuracy. The 80% coverage level was chosen arbitrarily. It is
   read off the risk–coverage curve at exactly 80% coverage, so every model is compared at the same coverage.
   Selective accuracy and coverage when the threshold is chosen on `thresh` are reported separately.
@@ -56,8 +56,8 @@ above the untuned base model measured the same way on the same split.
 - The hp_dev estimates are a guide only. The test targets use the base model's test numbers, which are not
   measured yet. The base model's selective accuracy at 80% coverage on hp_dev (0.669, raw confidence) comes
   from `scripts/evaluate.py --split hp_dev --output ...`.
-- With about 4,200 test questions, ECE has a noise floor of roughly 0.01. A checkpoint near 0.030 may fall on
-  either side of the target by chance.
+- With about 4,200 test questions, ECE has a noise floor of roughly 0.01. A checkpoint near 0.035 may still
+  fall on either side of the target by chance.
 - These benchmarks do not establish clinical safety.
 
 ## Launch
