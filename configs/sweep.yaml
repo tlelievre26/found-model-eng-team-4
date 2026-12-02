@@ -4,8 +4,16 @@
 # eval/nll on hp_dev, and the team picks the final values by hand. See docs/tuning_setup.md.
 name: v1
 base_config: base.yaml          # relative to this file
-overrides:                      # shared by every trial
-  epochs: 0.25                  # about 3M tokens, about 40k questions per trial
+overrides:
+  # Compute budget (Issue #13):
+  # MedMCQA: 11,861,451 tokens/epoch, 158,146 examples.
+  # 0.25 epoch: approximately 2,965,496 tokens per trial.
+  # Reference benchmark: RTX A6000, LoRA r32, lr=5e-5.
+  # Observed: 0.843 GPU-hours for 0.25 epoch.
+  # Illustrative price: $0.71/GPU-hour -> about $0.60/trial.
+  # Nine trials -> about $5.40 total (illustrative).
+  # These figures are not measured L4 costs.
+  epochs: 0.25 # about 3M tokens, about 40k questions per trial
   eval_split: medmcqa:hp_dev
   eval_every_epochs: 0.125      # hp_dev at the midpoint and the end of each trial
 grid:                           # run in this order, first key outermost
