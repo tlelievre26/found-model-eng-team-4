@@ -33,3 +33,6 @@ CHECKPOINTS_DIR = SHARED_DIR / "checkpoints"
 
 # Per-question predictions and metadata for calibration/threshold selection.
 EVAL_DIR = SHARED_DIR / "eval"
+
+# Hardware benchmark results (training throughput, serving), one JSON file per run.
+BENCHMARKS_DIR = SHARED_DIR / "benchmarks"

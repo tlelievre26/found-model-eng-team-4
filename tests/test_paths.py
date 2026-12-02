@@ -16,6 +16,7 @@ def test_default_shared_dir(monkeypatch):
     assert reloaded.CACHE_DIR == Path("/shared/data/cache")
     assert reloaded.CHECKPOINTS_DIR == Path("/shared/checkpoints")
     assert reloaded.EVAL_DIR == Path("/shared/eval")
+    assert reloaded.BENCHMARKS_DIR == Path("/shared/benchmarks")
 
 
 def test_env_override(monkeypatch, tmp_path):
