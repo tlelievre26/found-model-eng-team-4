@@ -168,7 +168,8 @@ about 1 GiB to spare. The longest real example is 472 tokens, so real batches st
   (`smoke-b4-A6000`).
 - A full hp_dev evaluation (2,000 questions, wrapper batch 16) takes 34 s and peaks at 5.1 GiB. Loading the 4-bit
   model takes about 15 s, and tokenizing the training set about 25 s.
-- Peak memory on the L4 itself still has to be confirmed there.
+- Peak memory on the L4 itself still has to be confirmed there: `scripts/benchmarks/training_throughput.py`
+  measures it (#27, see [scripts/benchmarks/README.md](../scripts/benchmarks/README.md)).
 
 **Projected sweep time (A6000):** a trial is 2,965,496 tokens. At 950–1,030 tokens/s that is 48–52 minutes of
 training. Add two hp_dev evaluations (about 1 minute) and startup (about 1 minute), for about 50–54 minutes per
@@ -192,9 +193,10 @@ A6000 GPU-hours must not be reported as if they were L4 GPU-hours:
 
 To report L4 GPU-hours and cost:
 
-1. On the team VM's L4, with the real config (the same batch size, max length and length grouping), run the
-   smoke config once per LoRA rank of interest. Read `train_tokens_per_sec` from the run summary (training
-   steps only, without evaluation and checkpoint time).
+1. On the team VM's L4, run `python scripts/benchmarks/training_throughput.py` (#27, see
+   [scripts/benchmarks/README.md](../scripts/benchmarks/README.md)). It trains briefly with the main run's config
+   and reports tokens per second after warm-up (training steps only, without evaluation and checkpoint time),
+   plus peak memory.
 2. Convert any run's compute: `L4-hours = tokens_seen / L4_tokens_per_sec / 3600`, and
    `L4 cost = L4-hours × $0.71` (`DEFAULT_GPU_HOURLY_USD`). Add the evaluation time separately, measured on the
    L4 too.
