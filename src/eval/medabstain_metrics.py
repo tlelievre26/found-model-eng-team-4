@@ -192,3 +192,43 @@ def compute_conformal_metrics(
         "aps_coverage": aps_coverage,
     }
 
+
+def compute_selective_metrics(probabilities, answers, threshold):
+    """Compute confidence-threshold selective prediction metrics.
+
+    A question is answered when max(probabilities) >= threshold.
+    This is distinct from choosing an explicit abstention option.
+    """
+    if not probabilities or len(probabilities) != len(answers):
+        raise ValueError("Inputs must have equal, nonzero lengths")
+
+    if not 0.0 <= threshold <= 1.0:
+        raise ValueError("Threshold must be between 0 and 1")
+
+    # Validate answer labels, probability values, and distributions.
+    compute_metrics(probabilities, answers)
+
+    answered = 0
+    correct_answered = 0
+
+    for probs, answer in zip(probabilities, answers):
+        prediction = max(sorted(probs), key=probs.get)
+        confidence = max(probs.values())
+
+        if confidence >= threshold:
+            answered += 1
+            if prediction == answer:
+                correct_answered += 1
+
+    n = len(answers)
+
+    return {
+        "coverage": answered / n,
+        "selective_accuracy": (
+            correct_answered / answered if answered else None
+        ),
+        "abstention_rate": (n - answered) / n,
+        "n_answered": answered,
+        "n_abstained": n - answered,
+        "n": n,
+    }
