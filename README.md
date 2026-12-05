@@ -205,11 +205,24 @@ For A and AP, choosing the designated abstention option counts as incorrect for 
 
 On NA versus NAP, accuracy falls by **8.44 percentage points** when the question is perturbed. On A versus AP, explicit abstention increases from **13.31% to 19.56%**, while accuracy among answered falls from **54.41% to 44.57%**. These are descriptive comparisons; they do not establish that the model reliably recognizes when clinical information is insufficient.
 
+
 ### Conformal prediction (LAC and APS)
 
-LAC uses `1 - p(y)` for the gold answer, and APS uses its cumulative probability in descending score order. Both use the finite-sample-adjusted `higher` quantile and the benchmark's prediction-set conventions, including a top-1 fallback when a set would otherwise be empty. Our APS implementation also includes a numerical-stability adjustment for probabilities close to 0 or 1; this is a small implementation difference from upstream.
+LAC uses `1 - p(y)` for the gold answer, and APS uses its cumulative probability in descending score order. Both use the finite-sample-adjusted `higher` quantile and the benchmark's prediction-set conventions, including a top-1 fallback when a set would otherwise be empty. Our APS implementation includes a numerical-stability adjustment for probabilities close to 0 or 1; this is a small implementation difference from upstream.
 
-The initial full runs produced APS calibration quantiles slightly greater than 1 because of floating-point accumulation. **Final LAC/APS set sizes and coverage are pending recomputation from the saved per-question probabilities using the updated code**, and therefore are intentionally not reported here yet. The original outputs remain in the shared evaluation directory; rerunning model inference is not required for this recalculation.
+We use an NA-derived stratified split shared across all four variants, with 301 calibration examples and 706 held-out evaluation examples per variant. The target miscoverage level is `alpha = 0.1` (nominal coverage = 90%).
+
+| Variant | LAC Coverage (%) | APS Coverage (%) | LAC Avg. Set Size | APS Avg. Set Size |
+|---|---:|---:|---:|---:|
+| NA | 89.52 | 90.93 | 3.392 | 3.715 |
+| A | 91.36 | 93.06 | 4.135 | 4.637 |
+| NAP | 89.66 | 89.38 | 3.854 | 3.854 |
+| AP | 91.64 | 92.35 | 4.854 | 4.897 |
+
+These results were recomputed from saved per-question probabilities after improving APS numerical stability, without rerunning model inference. The original prediction files and recomputed metrics are retained in the shared evaluation directory.
+
+Empirical coverage is close to the nominal 90% target, although some variants fall slightly below it. Prediction sets are generally larger when an explicit abstention option is included.
+
 
 ### Run the base-model benchmark
 
@@ -232,7 +245,6 @@ The command scores the full variant, uses the shared NA-derived split for confor
 
 ### Remaining work
 
-- Recompute LAC/APS set-size and coverage from the already saved option probabilities using the numerical-stability fix, and document the final numbers.
 - Integrate Issue #23's MedMCQA-fitted `calibration.json` (temperature and confidence threshold), then report threshold-based answer coverage and selective accuracy for **all four** variants, especially NA versus NAP. Do not fit the threshold on MedAbstain test questions.
 - Add aggregate-only W&B logging, regression tests for the CLI/output restrictions, and checkpoint-calibration evaluation once Issue #23 is available.
 
