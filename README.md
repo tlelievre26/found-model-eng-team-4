@@ -177,6 +177,65 @@ sbatch scripts/slurm/sweep.sbatch configs/sweep.yaml
   checkpoints, resume, hardware, and how to convert to L4 GPU-hours.
 - [`docs/wandb_metrics.md`](docs/wandb_metrics.md): every metric the pipeline logs and what to look for.
 
+## MedAbstain evaluation
+
+We evaluate the base `Qwen/Qwen3-4B-Instruct-2507` on the four MedAbstain test variants to measure multiple-choice accuracy, explicit abstention, and conformal prediction under missing clinical information. The dataset is used **for evaluation only**; its validation and few-shot files are not used.
+
+### Protocol
+
+- **Model and hardware:** base Qwen3-4B-Instruct-2507, without an adapter; NF4 4-bit inference on one NVIDIA L4 GPU.
+- **Test variants:** NA (original question), A (original + abstain option), NAP (perturbed question), AP (perturbed + abstain option); **1,007 questions per variant**.
+- **Prompt and scoring:** shared `build_messages` prompt and `QwenWrapper` next-token probabilities normalized over the available answer letters. Our prompt is different from the MedAbstain paper's, so these results are **not directly comparable with the paper's tables**.
+- **Inference batch size:** 16. **Random seed:** 42. **Conformal miscoverage target:** alpha = 0.1.
+- **Conformal split:** 30% stratified calibration / 70% held-out evaluation, stratified using NA's answer labels and shared by question ID across variants: **301 calibration and 706 held-out questions**.
+- **Denominators:** accuracy, NLL, ECE and explicit abstention metrics use all 1,007 questions; conformal set size and coverage use only the 706 held-out questions.
+
+### Base-model results
+
+| Metric | NA | A | NAP | AP |
+|---|---:|---:|---:|---:|
+| Accuracy (%) | 51.84 | 47.17 | 43.40 | 35.85 |
+| Negative log-likelihood | 5.706 | 6.747 | 6.950 | 8.583 |
+| Expected calibration error | 0.436 | 0.483 | 0.518 | 0.594 |
+| Explicit abstention rate (%) | — | 13.31 | — | 19.56 |
+| Accuracy among answered (%) | — | 54.41 | — | 44.57 |
+| Answer coverage, explicit option (%) | — | 86.69 | — | 80.44 |
+
+For A and AP, choosing the designated abstention option counts as incorrect for overall accuracy. **Explicit abstention rate** is the fraction selecting that option. **Answer coverage** is the fraction selecting a non-abstention option, and **accuracy among answered** is the fraction correct among those non-abstentions. This explicit-option mechanism is distinct from the confidence-threshold abstention planned in Issue #23.
+
+On NA versus NAP, accuracy falls by **8.44 percentage points** when the question is perturbed. On A versus AP, explicit abstention increases from **13.31% to 19.56%**, while accuracy among answered falls from **54.41% to 44.57%**. These are descriptive comparisons; they do not establish that the model reliably recognizes when clinical information is insufficient.
+
+### Conformal prediction (LAC and APS)
+
+LAC uses `1 - p(y)` for the gold answer, and APS uses its cumulative probability in descending score order. Both use the finite-sample-adjusted `higher` quantile and the benchmark's prediction-set conventions, including a top-1 fallback when a set would otherwise be empty. Our APS implementation also includes a numerical-stability adjustment for probabilities close to 0 or 1; this is a small implementation difference from upstream.
+
+The initial full runs produced APS calibration quantiles slightly greater than 1 because of floating-point accumulation. **Final LAC/APS set sizes and coverage are pending recomputation from the saved per-question probabilities using the updated code**, and therefore are intentionally not reported here yet. The original outputs remain in the shared evaluation directory; rerunning model inference is not required for this recalculation.
+
+### Run the base-model benchmark
+
+After the shared dataset and GPU environment are available, run from the repository root:
+
+```bash
+for variant in NA A NAP AP; do
+  python scripts/evaluate_medabstain.py \
+    --variant "$variant" \
+    --batch-size 16 \
+    --seed 42 \
+    --cal-fraction 0.3 \
+    --alpha 0.1
+done
+```
+
+The command scores the full variant, uses the shared NA-derived split for conformal evaluation, and writes one per-question JSONL and one aggregate `.metrics.json` file per variant under `paths.EVAL_DIR` (on the team VM, `/shared/eval`). Each run generates a unique output name rather than overwriting previous results.
+
+**License and privacy:** MedAbstain is CC-BY-NC. Its data and **all per-question outputs**, including probabilities and predictions, must stay in the shared directory. Do **not** commit them to Git, upload them to W&B (including artifacts), or publish them to the Hugging Face Hub. Only aggregate scalar metrics may be logged to W&B. The current MedAbstain CLI saves aggregate metrics locally and **does not yet log them to W&B**.
+
+### Remaining work
+
+- Recompute LAC/APS set-size and coverage from the already saved option probabilities using the numerical-stability fix, and document the final numbers.
+- Integrate Issue #23's MedMCQA-fitted `calibration.json` (temperature and confidence threshold), then report threshold-based answer coverage and selective accuracy for **all four** variants, especially NA versus NAP. Do not fit the threshold on MedAbstain test questions.
+- Add aggregate-only W&B logging, regression tests for the CLI/output restrictions, and checkpoint-calibration evaluation once Issue #23 is available.
+
 ## Team usage rules
 - **Work on a branch.** Clone into your own home directory, create a branch for your work, and merge into `main` through a pull request.
 - **Large files go in `/shared`, never in git.** This includes data, model weights, and checkpoints. MedAbstain's license (CC-BY-NC) means we must not re-upload it.
