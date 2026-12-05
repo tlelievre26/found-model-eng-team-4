@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.data.medabstain.data import load_medabstain
 from src.eval.medabstain import evaluate_medabstain
 from src.models.qwen import QwenWrapper, DEFAULT_MODEL_PATH
-from src.utils import paths
+from src.utils import paths, wandb_logging as wl
 
 
 def main():
@@ -108,6 +108,21 @@ def main():
 
     with metrics_path.open("x", encoding="utf-8") as f:
         json.dump(summary, f, indent=2, allow_nan=False)
+    # Log aggregate metrics only; never upload per-question records.
+    numeric_metrics = {
+        key: value
+        for key, value in metrics.items()
+        if isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and value is not None
+    }
+
+    with wl.start_run(
+        name,
+        summary["config"],
+        job_type="eval",
+    ):
+        wl.log_eval(numeric_metrics, step=0, tokens_seen=0)
 
     print(json.dumps(metrics, indent=2))
 
