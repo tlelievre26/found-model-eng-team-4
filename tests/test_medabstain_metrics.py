@@ -141,3 +141,53 @@ def test_aps_float_precision():
         {"A": 0.6, "B": 0.3, "C": 0.1},
         qhat=0.9,
     ) == ["A", "B"]
+
+
+from src.eval.medabstain_metrics import compute_selective_metrics
+
+
+def test_selective_metrics_threshold():
+    probs = [
+        {"A": 0.9, "B": 0.1},
+        {"A": 0.6, "B": 0.4},
+        {"A": 0.2, "B": 0.8},
+    ]
+    answers = ["A", "A", "A"]
+
+    result = compute_selective_metrics(
+        probs, answers, threshold=0.8
+    )
+
+    assert result["coverage"] == pytest.approx(2 / 3)
+    assert result["selective_accuracy"] == pytest.approx(0.5)
+    assert result["abstention_rate"] == pytest.approx(1 / 3)
+    assert result["n_answered"] == 2
+
+
+def test_selective_metrics_threshold_inclusive():
+    probs = [{"A": 0.8, "B": 0.2}]
+    result = compute_selective_metrics(
+        probs, ["A"], threshold=0.8
+    )
+
+    assert result["coverage"] == 1.0
+    assert result["selective_accuracy"] == 1.0
+
+
+def test_selective_metrics_all_abstained():
+    probs = [{"A": 0.6, "B": 0.4}]
+    result = compute_selective_metrics(
+        probs, ["A"], threshold=0.9
+    )
+
+    assert result["coverage"] == 0.0
+    assert result["selective_accuracy"] is None
+    assert result["n_answered"] == 0
+    assert result["n_abstained"] == 1
+
+
+def test_selective_metrics_invalid_threshold():
+    probs = [{"A": 0.8, "B": 0.2}]
+
+    with pytest.raises(ValueError):
+        compute_selective_metrics(probs, ["A"], threshold=1.1)
