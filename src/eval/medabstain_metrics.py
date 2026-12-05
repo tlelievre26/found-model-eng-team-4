@@ -84,17 +84,20 @@ def lac_score(probs, answer):
 
 
 def aps_scores(probs):
-    """APS cumulative score for each option, as in upstream."""
+    """APS cumulative scores with stable probability normalization."""
     letters = list(probs)
-    values = np.array(list(probs.values()), dtype=float)
+    values = np.array(list(probs.values()), dtype=np.float64)
+
+    values = values / values.sum()
+
     order = np.argsort(values)[::-1]
     cumulative = np.cumsum(values[order])
+    cumulative = np.clip(cumulative, 0.0, 1.0)
 
     return {
         letters[int(idx)]: float(score)
         for idx, score in zip(order, cumulative)
     }
-
 
 def lac_prediction_set(probs, qhat):
     """Upstream LAC set, with top-1 fallback."""
@@ -107,15 +110,21 @@ def lac_prediction_set(probs, qhat):
     return selected
 
 
+
 def aps_prediction_set(probs, qhat):
-    """Upstream APS set, with top-1 fallback."""
+    """APS prediction set with tolerance for floating-point rounding."""
     scores = aps_scores(probs)
+
     selected = [
-        letter for letter, score in scores.items()
+        letter
+        for letter, score in scores.items()
         if score <= qhat
+        or np.isclose(score, qhat, rtol=0, atol=1e-12)
     ]
+
     if not selected:
         selected = [max(sorted(probs), key=probs.get)]
+
     return selected
 
 

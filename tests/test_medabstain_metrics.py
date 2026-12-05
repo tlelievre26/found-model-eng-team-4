@@ -119,3 +119,25 @@ def test_conformal_metrics_hand_worked():
     assert result["aps_set_size"] == pytest.approx(1.0)
     assert result["lac_coverage"] == pytest.approx(0.5)
     assert result["aps_coverage"] == pytest.approx(0.5)
+
+
+def test_aps_float_precision():
+    """APS scores should remain valid despite rounding errors."""
+    from src.eval.medabstain_metrics import aps_scores
+
+    probs = {
+        "A": 0.60000001,
+        "B": 0.30000001,
+        "C": 0.10000001,
+    }
+
+    scores = aps_scores(probs)
+
+    assert all(0.0 <= s <= 1.0 for s in scores.values())
+    assert scores["C"] == pytest.approx(1.0)
+
+    # A mathematically exact boundary should be included.
+    assert aps_prediction_set(
+        {"A": 0.6, "B": 0.3, "C": 0.1},
+        qhat=0.9,
+    ) == ["A", "B"]
