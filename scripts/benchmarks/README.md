@@ -1,5 +1,98 @@
 # Hardware benchmarks
 
+## Serving latency, memory and cost on the L4 (#28)
+
+`scripts/benchmark_serving.py` measures the chosen LoRA checkpoint through `QwenWrapper`, using the local
+4-bit base model and its calibration file. It uses the first 1,000 MedMCQA `test` questions by sorted string ID.
+It measures scoring only; no text is generated and no accuracy is computed.
+
+### Before running
+
+- Use an NVIDIA L4 with no other GPU jobs. Check `nvidia-smi` and coordinate with the training benchmark (#27).
+- Use the checkpoint agreed on by the team. The last training checkpoint is not automatically selected.
+- The shared wrapper must support `calibration_path` from #23 and return its boolean `abstain` flag.
+  The current wrapper without that feature is rejected before model loading.
+- The checkpoint folder needs its adapter weights, `adapter_config.json`, `metadata.json` and
+  `calibration.json`. Model weights, data and checkpoints stay in the shared directories.
+- Use the frozen data build and the same base-model revision and prompt as training.
+
+From your clone on the VM, after activating the team's environment:
+
+```bash
+nvidia-smi
+python -m scripts.build_all_datasets --verify-only
+wandb login
+
+# Set this to the checkpoint selected by the team.
+CHECKPOINT=/shared/checkpoints/main-answer-only/step-XXXXXX
+python scripts/benchmark_serving.py --adapter "$CHECKPOINT" --n 1000
+```
+
+Optional arguments:
+
+- `--calibration-path /path/to/calibration.json`: load a calibration file outside the checkpoint folder.
+  It must belong to that checkpoint; the shared wrapper validates its contents.
+- `--model-path /path/to/Qwen3-4B-Instruct-2507`: override the shared local base-model directory.
+- `--n 32`: a short smoke run. Results with `n != 1000` are marked `smoke` and are not the reported benchmark.
+- `--output /path/to/new-result.json`: choose a new aggregate result file. Existing files are preserved.
+
+For a run without W&B uploads:
+
+```bash
+WANDB_MODE=disabled python scripts/benchmark_serving.py --adapter "$CHECKPOINT" --n 32
+```
+
+### Measurements and output
+
+- **Cold start:** model, adapter and calibration loading through a fresh wrapper, with CUDA synchronized
+  before and after. This measures model loading into the process/GPU, without flushing OS disk caches.
+  Imports, data loading, input checks and W&B initialization are outside this measurement.
+- **Batch 1:** 20 warm-up questions, then one timed scoring call for each question. p50 and p95 use linear
+  interpolation. Timings include prompt formatting, tokenization, transfers, scoring and calibration.
+- **Batch 16:** another 20 warm-up questions, then the same full workload scored at batch size 16, including
+  any partial final batch. Throughput is the number of questions divided by elapsed seconds.
+- **Memory:** allocated and reserved peaks in GiB for loading and each measured batch size. Warm-up is
+  excluded from the scoring peaks; those counters retain the model's current allocation. The overall peak
+  is the maximum of loading and the two measured scoring phases.
+- **Cost:** `seconds / n * 1000 / 3600 * DEFAULT_GPU_HOURLY_USD`, separately for batch 1 and batch 16.
+  Batch 1 uses the sum of all per-question durations, not p50 or p95. Cold start and warm-up are reported
+  separately from steady scoring cost. The hourly price is the team's existing default.
+
+Results are saved to `paths.BENCHMARKS_DIR / serving-L4-<UTC time> / result.json`. The W&B run uses
+`job_type="serving"`, group `benchmarks`, and the `L4` and `serving` tags. Metrics have the `serving/` prefix.
+The result includes the checkpoint and calibration identity, workload ID hash, data manifest hash, code
+revision, GPU and library versions. Only aggregate measurements are saved; questions and predictions are
+not written or uploaded.
+
+### Results
+
+Actual L4 measurements are pending the selected checkpoint, #23 calibration support and VM access.
+After the full run, replace the pending entries below using `result.json` and add the W&B run link.
+
+| Measurement | L4 result |
+|---|---|
+| Checkpoint / calibration SHA-256 | Pending |
+| Date / W&B run | Pending |
+| Questions | 1,000 MedMCQA test questions, sorted by ID |
+| Cold start (seconds) | Pending |
+| Batch 1 latency p50 / p95 (ms) | Pending |
+| Batch 1 questions/s / USD per 1,000 | Pending |
+| Batch 16 questions/s / USD per 1,000 | Pending |
+| Batch 1 peak allocated / reserved (GiB) | Pending |
+| Batch 16 peak allocated / reserved (GiB) | Pending |
+| Overall peak allocated / reserved (GiB) | Pending |
+
+### Tests
+
+```bash
+python -m pytest -q -rs tests/test_serving_benchmark.py
+```
+
+The CPU tests cover workload selection, synchronized timing, exclusion of warm-up and loading from scoring
+cost, batch memory accounting, checkpoint handoff, logging and output preservation. A shared W&B disabled-mode
+test runs when the project's `torch` and `wandb` dependencies are installed. These tests do not replace the
+real L4 run or integration with the completed #23 wrapper.
+
 ## Training throughput and peak memory on the L4 (#27)
 
 The main run trained on an A6000 on Insomnia. The proposal's budget is in L4-hours and dollars. This benchmark
