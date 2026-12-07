@@ -71,12 +71,17 @@ temperature from `calibration.json`. The predicted letter, and so accuracy, is t
 | `abstain_choice_rate`, `accuracy_among_answered` | MedAbstain A, AP | The model chose the abstain option; accuracy on the rest (#24) |
 | `raw_abstain_threshold_rate`, `raw_abstain_rate`, `raw_coverage`, `raw_selective_accuracy` (and `scaled_`) | MedAbstain | The threshold operating point under the combined rule: a question is abstained on if the model chose the abstain option or its confidence is below the threshold ([medabstain_eval.md](medabstain_eval.md)) |
 
-On MedAbstain the threshold operating point is reported only under the combined rule, so there is one answer to
-"how often does the model abstain". For NA and NAP, which have no abstain option, it is the threshold alone.
+On MedAbstain, the abstention rate is reported overall and broken down by mechanism (`abstain_choice_rate`,
+`<version>_abstain_threshold_rate`, `<version>_abstain_rate`). The operating point (coverage and selective accuracy
+at the threshold) is reported only under the combined rule, so there is one answer to "how often does the model
+abstain". For NA and NAP, which have no abstain option, it is the threshold alone.
 
-For A and AP, choosing the abstain option counts as a wrong answer in `accuracy`, the risk–coverage curve and
-AURC. The comparison that matters for detecting missing information is NA against NAP: if the threshold notices
-that information was removed, coverage drops on NAP.
+For A and AP, choosing the abstain option is treated the same way in the risk–coverage metrics (selective accuracy
+at 80% and AURC): those questions are abstained on, not answered. They are ranked below every other question, so
+they are the first left out as coverage falls, and count as errors only at coverages above
+`1 - abstain_choice_rate`, where answering them is forced. `accuracy` still counts them as wrong, as the benchmark
+does: every question has a correct answer. The comparison that matters for detecting missing information is NA
+against NAP: if the threshold notices that information was removed, coverage drops on NAP.
 
 ## Error bars
 

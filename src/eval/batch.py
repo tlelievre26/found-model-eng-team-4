@@ -22,7 +22,15 @@ the temperature-scaled ones; the predicted letter, and so accuracy, is the same)
   AP only); and {raw,scaled}_abstain_threshold_rate, _abstain_rate,
   _coverage and _selective_accuracy under the combined rule (abstain_choice
   or abstain_threshold). The threshold operating point on MedAbstain is
-  reported only under that rule.
+  reported only under that rule; the abstain_choice and abstain_threshold
+  rates are reported separately.
+
+On MedAbstain A and AP the ranking metrics (selective accuracy at 80%, AURC)
+follow the same rule: a question whose top option is the abstain option is
+abstained on, not answered. It is ranked below every other question (as one
+tied group) and so counts as an error only at coverages above
+1 - abstain_choice_rate, where answering it is forced. accuracy still counts
+it as wrong, as the benchmark does.
 
 Intervals hold T, the thresholds and the conformal quantiles fixed, and only
 resample questions (for LAC/APS, the conformal held-out part).
@@ -94,6 +102,14 @@ def split_metrics(rows, examples, calibration, *, tag, n_resamples=bs.N_RESAMPLE
     thresholds = {v: calibration[f"{v}_threshold"] for v in VERSIONS}
     prefix = {"raw": "", "scaled": "scaled_"}
     at_coverage = _coverage_name(coverage)
+    choice = None
+    ranking = confidence
+    if medabstain is not None:
+        choice = np.array([option is not None and prediction == option for prediction, option
+                           in zip(predictions, (e["abstain_option"] for e in examples))], dtype=bool)
+        # Abstain choices go below every real confidence (which is at least 1/K > 0),
+        # as one tied group: abstained on first as coverage falls.
+        ranking = {v: np.where(choice, 0.0, confidence[v]) for v in VERSIONS}
 
     # Point estimates from the reference functions.
     raw_metrics = compute_metrics(probabilities, answers, n_bins=n_bins)
@@ -103,15 +119,15 @@ def split_metrics(rows, examples, calibration, *, tag, n_resamples=bs.N_RESAMPLE
               "scaled_ece": scaled_metrics["ece"]}
     flags = correct.tolist()
     for v in VERSIONS:
-        values = confidence[v].tolist()
+        values = ranking[v].tolist()
         points[f"{prefix[v]}{at_coverage}"] = selective_accuracy_at_coverage(values, flags, coverage)
         points[f"{prefix[v]}aurc"] = aurc(values, flags)
         if medabstain is None:
-            point = selective_at_threshold(values, flags, thresholds[v])
+            point = selective_at_threshold(confidence[v].tolist(), flags, thresholds[v])
             points[f"{v}_threshold_coverage"] = point["coverage"]
             points[f"{v}_threshold_selective_accuracy"] = point["selective_accuracy"]
 
-    choice = cp = None
+    cp = None
     if medabstain is not None:
         variant = medabstain["variant"]
         reference = compute_medabstain_metrics(
@@ -124,8 +140,6 @@ def split_metrics(rows, examples, calibration, *, tag, n_resamples=bs.N_RESAMPLE
         keys += [f"{v}_{name}" for v in VERSIONS
                  for name in ("abstain_threshold_rate", "abstain_rate", "coverage", "selective_accuracy")]
         points.update({key: reference[key] for key in keys})
-        choice = np.array([option is not None and prediction == option for prediction, option
-                           in zip(predictions, (e["abstain_option"] for e in examples))], dtype=bool)
         cp = _conformal_per_question(rows, medabstain)
 
     def estimate(index, cp_index):
@@ -136,7 +150,7 @@ def split_metrics(rows, examples, calibration, *, tag, n_resamples=bs.N_RESAMPLE
                "scaled_ece": bs.ece(confidence["scaled"], correct, index, n_bins)}
         for v in VERSIONS:
             out[f"{prefix[v]}aurc"], out[f"{prefix[v]}{at_coverage}"] = bs.ranking_metrics(
-                confidence[v], correct, index, coverage)
+                ranking[v], correct, index, coverage)
             if medabstain is None:
                 out[f"{v}_threshold_coverage"], out[f"{v}_threshold_selective_accuracy"] = (
                     bs.threshold_point(confidence[v], correct, thresholds[v], index))
