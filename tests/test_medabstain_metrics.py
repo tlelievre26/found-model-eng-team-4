@@ -26,11 +26,12 @@ def test_explicit_abstention():
     )
 
     assert result["accuracy"] == pytest.approx(1 / 3)
-    assert result["abstention_rate"] == pytest.approx(1 / 3)
+    assert result["abstain_choice_rate"] == pytest.approx(1 / 3)
     assert result["answer_coverage"] == pytest.approx(2 / 3)
     assert result["accuracy_among_answered"] == pytest.approx(1 / 2)
     assert result["n_answered"] == 2
-    assert result["n_abstained"] == 1
+    assert result["n_abstain_choice"] == 1
+    assert "abstention_rate" not in result
 
 
 def test_every_question_abstained():
@@ -40,7 +41,7 @@ def test_every_question_abstained():
         ["B"],
     )
 
-    assert result["abstention_rate"] == 1.0
+    assert result["abstain_choice_rate"] == 1.0
     assert result["answer_coverage"] == 0.0
     assert result["accuracy_among_answered"] is None
 
@@ -143,51 +144,145 @@ def test_aps_float_precision():
     ) == ["A", "B"]
 
 
-from src.eval.medabstain_metrics import compute_selective_metrics
+from src.eval.medabstain_metrics import (
+    abstention_flags,
+    compute_threshold_metrics,
+)
 
 
-def test_selective_metrics_threshold():
-    probs = [
-        {"A": 0.9, "B": 0.1},
-        {"A": 0.6, "B": 0.4},
-        {"A": 0.2, "B": 0.8},
-    ]
-    answers = ["A", "A", "A"]
+THRESHOLD_PROBS = [
+    {"A": 0.9, "B": 0.1},
+    {"A": 0.6, "B": 0.4},
+    {"A": 0.2, "B": 0.8},
+]
+THRESHOLD_ANSWERS = ["A", "A", "A"]
+NO_ABSTAIN_OPTION = [None, None, None]
 
-    result = compute_selective_metrics(
-        probs, answers, threshold=0.8
+
+def calibration(temperature=2.0, raw_threshold=0.8, scaled_threshold=0.7):
+    return {
+        "temperature": temperature,
+        "raw_threshold": raw_threshold,
+        "scaled_threshold": scaled_threshold,
+    }
+
+
+def test_threshold_metrics_raw_and_scaled():
+    # Raw confidences 0.9, 0.6, 0.8; with T = 2 the scaled confidences are
+    # sqrt(p) / sum(sqrt(p)): 0.75, 0.551, 0.667.
+    result = compute_threshold_metrics(
+        THRESHOLD_PROBS, THRESHOLD_ANSWERS, NO_ABSTAIN_OPTION, calibration()
     )
 
-    assert result["coverage"] == pytest.approx(2 / 3)
-    assert result["selective_accuracy"] == pytest.approx(0.5)
-    assert result["abstention_rate"] == pytest.approx(1 / 3)
-    assert result["n_answered"] == 2
+    assert result["temperature"] == 2.0
+    assert result["raw_threshold"] == 0.8
+    assert result["scaled_threshold"] == 0.7
+    # Without an abstain option, only the threshold abstains.
+    assert result["raw_abstain_threshold_rate"] == pytest.approx(1 / 3)
+    assert result["raw_abstain_rate"] == pytest.approx(1 / 3)
+    assert result["scaled_abstain_threshold_rate"] == pytest.approx(2 / 3)
+    # Raw: 0.9 and 0.8 are answered (inclusive), one of them correctly.
+    assert result["raw_coverage"] == pytest.approx(2 / 3)
+    assert result["raw_selective_accuracy"] == pytest.approx(0.5)
+    # Scaled: only 0.75 is answered, and it is correct.
+    assert result["scaled_coverage"] == pytest.approx(1 / 3)
+    assert result["scaled_selective_accuracy"] == pytest.approx(1.0)
 
 
-def test_selective_metrics_threshold_inclusive():
-    probs = [{"A": 0.8, "B": 0.2}]
-    result = compute_selective_metrics(
-        probs, ["A"], threshold=0.8
+def test_threshold_metrics_unit_temperature_matches_raw():
+    result = compute_threshold_metrics(
+        THRESHOLD_PROBS,
+        THRESHOLD_ANSWERS,
+        NO_ABSTAIN_OPTION,
+        calibration(temperature=1.0, scaled_threshold=0.8),
     )
 
-    assert result["coverage"] == 1.0
-    assert result["selective_accuracy"] == 1.0
-
-
-def test_selective_metrics_all_abstained():
-    probs = [{"A": 0.6, "B": 0.4}]
-    result = compute_selective_metrics(
-        probs, ["A"], threshold=0.9
+    assert result["scaled_coverage"] == pytest.approx(result["raw_coverage"])
+    assert result["scaled_selective_accuracy"] == pytest.approx(
+        result["raw_selective_accuracy"]
     )
 
-    assert result["coverage"] == 0.0
-    assert result["selective_accuracy"] is None
-    assert result["n_answered"] == 0
-    assert result["n_abstained"] == 1
+
+def test_threshold_metrics_all_abstained():
+    result = compute_threshold_metrics(
+        THRESHOLD_PROBS,
+        THRESHOLD_ANSWERS,
+        NO_ABSTAIN_OPTION,
+        calibration(raw_threshold=0.95, scaled_threshold=0.95),
+    )
+
+    assert result["raw_coverage"] == 0.0
+    assert result["raw_selective_accuracy"] is None
+    assert result["scaled_coverage"] == 0.0
+    assert result["scaled_selective_accuracy"] is None
 
 
-def test_selective_metrics_invalid_threshold():
-    probs = [{"A": 0.8, "B": 0.2}]
-
+def test_threshold_metrics_invalid_threshold():
     with pytest.raises(ValueError):
-        compute_selective_metrics(probs, ["A"], threshold=1.1)
+        compute_threshold_metrics(
+            THRESHOLD_PROBS,
+            THRESHOLD_ANSWERS,
+            NO_ABSTAIN_OPTION,
+            calibration(raw_threshold=1.1),
+        )
+
+
+# A/AP-style questions where C is the abstain option.
+COMBINED_PROBS = [
+    {"A": 0.8, "B": 0.1, "C": 0.1},  # answers A (correct), confident
+    {"A": 0.1, "B": 0.1, "C": 0.8},  # chooses the abstain option, confident
+    {"A": 0.5, "B": 0.3, "C": 0.2},  # answers A (wrong), below threshold
+    {"A": 0.3, "B": 0.6, "C": 0.1},  # answers B (correct), confident
+]
+COMBINED_ANSWERS = ["A", "A", "B", "B"]
+COMBINED_OPTIONS = ["C", "C", "C", "C"]
+
+
+def test_abstention_flags_combined_rule():
+    flags = abstention_flags(COMBINED_PROBS, COMBINED_OPTIONS, threshold=0.55)
+
+    assert [f["abstain_choice"] for f in flags] == [False, True, False, False]
+    assert [f["abstain_threshold"] for f in flags] == [False, False, True, False]
+    assert [f["abstained"] for f in flags] == [False, True, True, False]
+
+
+def test_abstention_flags_no_abstain_option():
+    flags = abstention_flags(THRESHOLD_PROBS, NO_ABSTAIN_OPTION, threshold=0.8)
+
+    assert not any(f["abstain_choice"] for f in flags)
+    assert [f["abstained"] for f in flags] == [False, True, False]
+
+
+def test_threshold_metrics_combined_rule():
+    result = compute_threshold_metrics(
+        COMBINED_PROBS,
+        COMBINED_ANSWERS,
+        COMBINED_OPTIONS,
+        calibration(temperature=1.0, raw_threshold=0.55, scaled_threshold=0.55),
+    )
+
+    for version in ("raw", "scaled"):
+        # One question below the threshold, one abstain_choice: half abstained.
+        assert result[f"{version}_abstain_threshold_rate"] == pytest.approx(1 / 4)
+        assert result[f"{version}_abstain_rate"] == pytest.approx(1 / 2)
+        assert result[f"{version}_coverage"] == pytest.approx(1 / 2)
+        assert result[f"{version}_selective_accuracy"] == pytest.approx(1.0)
+    assert "abstain_choice_rate" not in result
+
+    explicit = compute_abstention_metrics(
+        COMBINED_PROBS, COMBINED_ANSWERS, COMBINED_OPTIONS
+    )
+    assert explicit["abstain_choice_rate"] == pytest.approx(1 / 4)
+
+
+def test_threshold_metrics_every_question_abstain_choice():
+    result = compute_threshold_metrics(
+        [{"A": 0.1, "B": 0.9}],
+        ["A"],
+        ["B"],
+        calibration(raw_threshold=0.5, scaled_threshold=0.5),
+    )
+
+    assert result["raw_abstain_rate"] == 1.0
+    assert result["raw_coverage"] == 0.0
+    assert result["raw_selective_accuracy"] is None

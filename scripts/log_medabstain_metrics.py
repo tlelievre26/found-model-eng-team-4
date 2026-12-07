@@ -40,13 +40,24 @@ def load_aggregate_metrics(path):
         "aps_set_size",
         "lac_coverage",
         "aps_coverage",
-        "abstention_rate",
+        "abstain_choice_rate",
         "answer_coverage",
         "accuracy_among_answered",
         "n_answered",
-        "n_abstained",
+        "n_abstain_choice",
         "split_seed",
         "cal_fraction",
+        "temperature",
+        "raw_threshold",
+        "scaled_threshold",
+        "raw_abstain_threshold_rate",
+        "raw_abstain_rate",
+        "raw_coverage",
+        "raw_selective_accuracy",
+        "scaled_abstain_threshold_rate",
+        "scaled_abstain_rate",
+        "scaled_coverage",
+        "scaled_selective_accuracy",
     }
 
     numeric_metrics = {
@@ -70,6 +81,11 @@ def load_aggregate_metrics(path):
             "cal_fraction",
             "alpha",
             "batch_size",
+            "model_tag",
+            "checkpoint",
+            "model_revision",
+            "prompt_version",
+            "git_commit",
         )
         if key in config
     }
@@ -97,7 +113,10 @@ def main():
     config, metrics = load_aggregate_metrics(args.metrics)
 
     variant = config.get("variant", "unknown")
-    name = f"medabstain-{variant}-base-recomputed"
+    model_tag = config.get("model_tag", "unknown")
+    name = f"medabstain-{variant}-{model_tag}-recomputed"
+    # Plot at the checkpoint's training compute; the base model is 0.
+    compute = config.get("checkpoint") or {"step": 0, "tokens_seen": 0}
 
     if args.dry_run:
         print(json.dumps({
@@ -108,7 +127,11 @@ def main():
         return
 
     with wl.start_run(name, config, job_type="eval"):
-        wl.log_eval(metrics, step=0, tokens_seen=0)
+        wl.log_eval(
+            metrics,
+            step=compute["step"],
+            tokens_seen=compute["tokens_seen"],
+        )
 
     print(f"Logged aggregate metrics for {variant} to W&B")
 
