@@ -59,6 +59,7 @@ def plot(summary):
         common.mark_epochs(ax, summary, SCALE)
         ax.set_title(title, loc="left")
         ax.set_xlabel("Training tokens (millions)")
+        ax.grid(axis="x", visible=False)  # horizontal grid lines only
     last = max(m["tokens_seen"] for m in summary["models"]) / SCALE
     for ax in axes:
         ax.set_xlim(0, last * 1.06)  # room for the last epoch label
