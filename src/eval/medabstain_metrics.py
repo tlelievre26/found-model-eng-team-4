@@ -1,7 +1,9 @@
 
 """Pure metrics for MedAbstain multiple-choice evaluation."""
 
+from .calibration import apply_temperature
 from .metrics import compute_metrics
+from .selective import selective_at_threshold
 
 
 def compute_abstention_metrics(probabilities, answers, abstain_options):
@@ -193,42 +195,39 @@ def compute_conformal_metrics(
     }
 
 
-def compute_selective_metrics(probabilities, answers, threshold):
-    """Compute confidence-threshold selective prediction metrics.
+def compute_threshold_metrics(probabilities, answers, calibration):
+    """Confidence-threshold abstention with a calibration.json from #23.
 
-    A question is answered when max(probabilities) >= threshold.
-    This is distinct from choosing an explicit abstention option.
+    Uses the MedMCQA-fitted temperature and thresholds unchanged; nothing is
+    fit on MedAbstain. Reports both operating points: raw confidence against
+    raw_threshold, and temperature-scaled confidence (the scaled probability
+    of the predicted letter) against scaled_threshold. A question is answered
+    when confidence >= threshold, as in #34's selective_at_threshold.
     """
     if not probabilities or len(probabilities) != len(answers):
         raise ValueError("Inputs must have equal, nonzero lengths")
 
-    if not 0.0 <= threshold <= 1.0:
-        raise ValueError("Threshold must be between 0 and 1")
-
     # Validate answer labels, probability values, and distributions.
     compute_metrics(probabilities, answers)
 
-    answered = 0
-    correct_answered = 0
-
-    for probs, answer in zip(probabilities, answers):
-        prediction = max(sorted(probs), key=probs.get)
-        confidence = max(probs.values())
-
-        if confidence >= threshold:
-            answered += 1
-            if prediction == answer:
-                correct_answered += 1
-
-    n = len(answers)
-
-    return {
-        "coverage": answered / n,
-        "selective_accuracy": (
-            correct_answered / answered if answered else None
-        ),
-        "abstention_rate": (n - answered) / n,
-        "n_answered": answered,
-        "n_abstained": n - answered,
-        "n": n,
+    predictions = [max(sorted(p), key=p.get) for p in probabilities]
+    correct = [pred == answer for pred, answer in zip(predictions, answers)]
+    scaled = apply_temperature(probabilities, calibration["temperature"])
+    confidences = {
+        "raw": [p[pred] for p, pred in zip(probabilities, predictions)],
+        "scaled": [p[pred] for p, pred in zip(scaled, predictions)],
     }
+
+    metrics = {
+        "temperature": calibration["temperature"],
+        "raw_threshold": calibration["raw_threshold"],
+        "scaled_threshold": calibration["scaled_threshold"],
+    }
+    for version, values in confidences.items():
+        point = selective_at_threshold(
+            values, correct, calibration[f"{version}_threshold"]
+        )
+        metrics[f"{version}_coverage"] = point["coverage"]
+        metrics[f"{version}_selective_accuracy"] = point["selective_accuracy"]
+
+    return metrics

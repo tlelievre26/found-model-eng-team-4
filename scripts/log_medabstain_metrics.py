@@ -47,6 +47,13 @@ def load_aggregate_metrics(path):
         "n_abstained",
         "split_seed",
         "cal_fraction",
+        "temperature",
+        "raw_threshold",
+        "scaled_threshold",
+        "raw_coverage",
+        "raw_selective_accuracy",
+        "scaled_coverage",
+        "scaled_selective_accuracy",
     }
 
     numeric_metrics = {

@@ -143,51 +143,73 @@ def test_aps_float_precision():
     ) == ["A", "B"]
 
 
-from src.eval.medabstain_metrics import compute_selective_metrics
+from src.eval.medabstain_metrics import compute_threshold_metrics
 
 
-def test_selective_metrics_threshold():
-    probs = [
-        {"A": 0.9, "B": 0.1},
-        {"A": 0.6, "B": 0.4},
-        {"A": 0.2, "B": 0.8},
-    ]
-    answers = ["A", "A", "A"]
+THRESHOLD_PROBS = [
+    {"A": 0.9, "B": 0.1},
+    {"A": 0.6, "B": 0.4},
+    {"A": 0.2, "B": 0.8},
+]
+THRESHOLD_ANSWERS = ["A", "A", "A"]
 
-    result = compute_selective_metrics(
-        probs, answers, threshold=0.8
+
+def calibration(temperature=2.0, raw_threshold=0.8, scaled_threshold=0.7):
+    return {
+        "temperature": temperature,
+        "raw_threshold": raw_threshold,
+        "scaled_threshold": scaled_threshold,
+    }
+
+
+def test_threshold_metrics_raw_and_scaled():
+    # Raw confidences 0.9, 0.6, 0.8; with T = 2 the scaled confidences are
+    # sqrt(p) / sum(sqrt(p)): 0.75, 0.551, 0.667.
+    result = compute_threshold_metrics(
+        THRESHOLD_PROBS, THRESHOLD_ANSWERS, calibration()
     )
 
-    assert result["coverage"] == pytest.approx(2 / 3)
-    assert result["selective_accuracy"] == pytest.approx(0.5)
-    assert result["abstention_rate"] == pytest.approx(1 / 3)
-    assert result["n_answered"] == 2
+    assert result["temperature"] == 2.0
+    assert result["raw_threshold"] == 0.8
+    assert result["scaled_threshold"] == 0.7
+    # Raw: 0.9 and 0.8 are answered (inclusive), one of them correctly.
+    assert result["raw_coverage"] == pytest.approx(2 / 3)
+    assert result["raw_selective_accuracy"] == pytest.approx(0.5)
+    # Scaled: only 0.75 is answered, and it is correct.
+    assert result["scaled_coverage"] == pytest.approx(1 / 3)
+    assert result["scaled_selective_accuracy"] == pytest.approx(1.0)
 
 
-def test_selective_metrics_threshold_inclusive():
-    probs = [{"A": 0.8, "B": 0.2}]
-    result = compute_selective_metrics(
-        probs, ["A"], threshold=0.8
+def test_threshold_metrics_unit_temperature_matches_raw():
+    result = compute_threshold_metrics(
+        THRESHOLD_PROBS,
+        THRESHOLD_ANSWERS,
+        calibration(temperature=1.0, scaled_threshold=0.8),
     )
 
-    assert result["coverage"] == 1.0
-    assert result["selective_accuracy"] == 1.0
-
-
-def test_selective_metrics_all_abstained():
-    probs = [{"A": 0.6, "B": 0.4}]
-    result = compute_selective_metrics(
-        probs, ["A"], threshold=0.9
+    assert result["scaled_coverage"] == pytest.approx(result["raw_coverage"])
+    assert result["scaled_selective_accuracy"] == pytest.approx(
+        result["raw_selective_accuracy"]
     )
 
-    assert result["coverage"] == 0.0
-    assert result["selective_accuracy"] is None
-    assert result["n_answered"] == 0
-    assert result["n_abstained"] == 1
+
+def test_threshold_metrics_all_abstained():
+    result = compute_threshold_metrics(
+        THRESHOLD_PROBS,
+        THRESHOLD_ANSWERS,
+        calibration(raw_threshold=0.95, scaled_threshold=0.95),
+    )
+
+    assert result["raw_coverage"] == 0.0
+    assert result["raw_selective_accuracy"] is None
+    assert result["scaled_coverage"] == 0.0
+    assert result["scaled_selective_accuracy"] is None
 
 
-def test_selective_metrics_invalid_threshold():
-    probs = [{"A": 0.8, "B": 0.2}]
-
+def test_threshold_metrics_invalid_threshold():
     with pytest.raises(ValueError):
-        compute_selective_metrics(probs, ["A"], threshold=1.1)
+        compute_threshold_metrics(
+            THRESHOLD_PROBS,
+            THRESHOLD_ANSWERS,
+            calibration(raw_threshold=1.1),
+        )

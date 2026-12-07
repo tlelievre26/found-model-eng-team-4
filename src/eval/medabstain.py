@@ -5,6 +5,7 @@ from .metrics import compute_metrics
 from .medabstain_metrics import (
     compute_abstention_metrics,
     compute_conformal_metrics,
+    compute_threshold_metrics,
 )
 from .medabstain_split import make_stratified_split, apply_split
 
@@ -19,9 +20,13 @@ def evaluate_medabstain(
     seed=42,
     cal_fraction=0.3,
     alpha=0.1,
+    calibration=None,
 ):
     """Evaluate one variant with a shared NA-derived CP split.
 
+    ``calibration`` is a loaded #23 calibration.json (e.g. the wrapper's
+    ``calibration`` attribute). Without one, threshold-based abstention
+    metrics are skipped.
     Returns aggregate metrics and per-question predictions.
     The caller must save predictions only under paths.EVAL_DIR.
     """
@@ -35,7 +40,7 @@ def evaluate_medabstain(
     cal_ids, test_ids = make_stratified_split(
         na_examples, cal_fraction=cal_fraction, seed=seed
     )
-    calibration, test = apply_split(examples, cal_ids, test_ids)
+    cp_calibration, cp_test = apply_split(examples, cal_ids, test_ids)
 
     # Score every question with the existing QwenWrapper API.
     predictions = model.score_batch(
@@ -90,14 +95,21 @@ def evaluate_medabstain(
         return [by_id[ex["id"]]["probabilities"] for ex in rows]
 
     cp_metrics = compute_conformal_metrics(
-        get_probs(calibration),
-        [ex["answer"] for ex in calibration],
-        get_probs(test),
-        [ex["answer"] for ex in test],
+        get_probs(cp_calibration),
+        [ex["answer"] for ex in cp_calibration],
+        get_probs(cp_test),
+        [ex["answer"] for ex in cp_test],
         alpha=alpha,
     )
 
     metrics.update(cp_metrics)
+
+    # Confidence-threshold abstention, with T and thresholds fit on MedMCQA.
+    if calibration is not None:
+        metrics.update(
+            compute_threshold_metrics(probabilities, answers, calibration)
+        )
+
     metrics["variant"] = variant
     metrics["split_seed"] = seed
     metrics["cal_fraction"] = cal_fraction

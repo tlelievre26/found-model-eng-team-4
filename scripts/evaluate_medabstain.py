@@ -24,6 +24,13 @@ def main():
     )
     parser.add_argument("--adapter", default=None)
     parser.add_argument(
+        "--calibration",
+        type=Path,
+        default=None,
+        help="calibration.json from #23 (needed for the base model; "
+        "an adapter's own calibration.json is loaded automatically)",
+    )
+    parser.add_argument(
         "--model-path", default=str(DEFAULT_MODEL_PATH)
     )
     parser.add_argument(
@@ -62,7 +69,13 @@ def main():
     model = QwenWrapper(
         model_path=args.model_path,
         adapter_path=args.adapter,
+        calibration_path=args.calibration,
     )
+    if model.calibration is None:
+        print(
+            "No calibration.json: threshold-based abstention metrics skipped.",
+            flush=True,
+        )
 
     metrics, records = evaluate_medabstain(
         model,
@@ -73,6 +86,7 @@ def main():
         seed=args.seed,
         cal_fraction=args.cal_fraction,
         alpha=args.alpha,
+        calibration=model.calibration,
     )
 
     # All per-question records remain in the shared EVAL_DIR.
@@ -99,6 +113,7 @@ def main():
             "variant": args.variant,
             "model_path": str(args.model_path),
             "adapter": args.adapter,
+            "calibration_path": model.calibration_path,
             "seed": args.seed,
             "cal_fraction": args.cal_fraction,
             "alpha": args.alpha,

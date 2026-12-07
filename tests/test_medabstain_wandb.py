@@ -4,6 +4,7 @@
 import json
 import sys
 from contextlib import contextmanager
+from types import SimpleNamespace
 
 from scripts import evaluate_medabstain as cli
 
@@ -32,7 +33,9 @@ def test_wandb_logs_aggregate_only(monkeypatch, tmp_path):
     monkeypatch.setattr(
         cli,
         "QwenWrapper",
-        lambda **kwargs: object(),
+        lambda **kwargs: SimpleNamespace(
+            calibration=None, calibration_path=None
+        ),
     )
 
     records = [

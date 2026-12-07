@@ -109,6 +109,29 @@ def test_evaluate_all_variants(variant):
         assert "abstention_rate" not in metrics
 
 
+def test_threshold_metrics_need_calibration():
+    na_examples = make_examples("NA")
+    kwargs = dict(variant="NA", batch_size=16, seed=42)
+
+    without, _ = evaluate_medabstain(
+        FakeModel(), na_examples, na_examples, **kwargs
+    )
+    assert "raw_coverage" not in without
+
+    calibration = {
+        "temperature": 1.0, "raw_threshold": 0.5, "scaled_threshold": 0.7,
+    }
+    with_cal, _ = evaluate_medabstain(
+        FakeModel(), na_examples, na_examples,
+        calibration=calibration, **kwargs,
+    )
+    # Every question has confidence 0.6: answered raw, abstained scaled.
+    assert with_cal["raw_coverage"] == 1.0
+    assert with_cal["raw_selective_accuracy"] == pytest.approx(0.5)
+    assert with_cal["scaled_coverage"] == 0.0
+    assert with_cal["temperature"] == 1.0
+
+
 def test_invalid_variant():
     with pytest.raises(ValueError):
         evaluate_medabstain(

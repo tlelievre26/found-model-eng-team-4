@@ -6,10 +6,12 @@ import json
 from pathlib import Path
 
 from src.data.medabstain.data import load_medabstain
+from src.eval.calibration import load_calibration
 from src.eval.metrics import compute_metrics
 from src.eval.medabstain_metrics import (
     compute_abstention_metrics,
     compute_conformal_metrics,
+    compute_threshold_metrics,
 )
 from src.eval.medabstain_split import (
     make_stratified_split,
@@ -61,6 +63,7 @@ def recompute_metrics(
     seed=42,
     cal_fraction=0.3,
     alpha=0.1,
+    calibration=None,
 ):
     """Recompute aggregate and conformal metrics from saved probabilities."""
 
@@ -103,18 +106,25 @@ def recompute_metrics(
         seed=seed,
     )
 
-    calibration, test = apply_split(records, cal_ids, test_ids)
+    cp_calibration, cp_test = apply_split(records, cal_ids, test_ids)
 
     # Use the updated LAC/APS implementation.
     cp_metrics = compute_conformal_metrics(
-        [r["probabilities"] for r in calibration],
-        [r["answer"] for r in calibration],
-        [r["probabilities"] for r in test],
-        [r["answer"] for r in test],
+        [r["probabilities"] for r in cp_calibration],
+        [r["answer"] for r in cp_calibration],
+        [r["probabilities"] for r in cp_test],
+        [r["answer"] for r in cp_test],
         alpha=alpha,
     )
 
     metrics.update(cp_metrics)
+
+    # Confidence-threshold abstention, with T and thresholds fit on MedMCQA.
+    if calibration is not None:
+        metrics.update(
+            compute_threshold_metrics(probabilities, answers, calibration)
+        )
+
     metrics["variant"] = variant
     metrics["split_seed"] = seed
     metrics["cal_fraction"] = cal_fraction
@@ -144,6 +154,12 @@ def main():
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--cal-fraction", type=float, default=0.3)
     parser.add_argument("--alpha", type=float, default=0.1)
+    parser.add_argument(
+        "--calibration",
+        type=Path,
+        default=None,
+        help="calibration.json from #23 for threshold-based abstention",
+    )
 
     args = parser.parse_args()
 
@@ -162,6 +178,12 @@ def main():
 
     variant = records[0]["variant"]
 
+    calibration = (
+        load_calibration(args.calibration) if args.calibration else None
+    )
+    if calibration is None:
+        print("No calibration.json: threshold-based abstention metrics skipped.")
+
     metrics = recompute_metrics(
         records,
         na_examples,
@@ -169,6 +191,7 @@ def main():
         seed=args.seed,
         cal_fraction=args.cal_fraction,
         alpha=args.alpha,
+        calibration=calibration,
     )
 
     # Save alongside the original file; never overwrite original metrics.
@@ -183,6 +206,9 @@ def main():
             "seed": args.seed,
             "cal_fraction": args.cal_fraction,
             "alpha": args.alpha,
+            "calibration_path": (
+                str(args.calibration) if args.calibration else None
+            ),
         },
         "metrics": metrics,
     }
