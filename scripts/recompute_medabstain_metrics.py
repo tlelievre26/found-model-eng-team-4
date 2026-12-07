@@ -21,12 +21,13 @@ from src.eval.predictions import load_predictions as load_evaluate_output
 
 
 def load_predictions(path):
-    """Load evaluate()'s per-question predictions; the variant is in its sidecar."""
+    """Load evaluate()'s per-question predictions, the variant and the sidecar metadata."""
     records, info = load_evaluate_output(path)
-    variant = info.get("metadata", {}).get("variant")
+    metadata = info.get("metadata", {})
+    variant = metadata.get("variant")
     if variant is None:
         raise ValueError("Prediction sidecar does not name a MedAbstain variant")
-    return records, variant
+    return records, variant, metadata
 
 
 def recompute_metrics(
@@ -154,7 +155,7 @@ def main():
         load_kwargs["data_dir"] = args.data_dir
 
     na_examples = list(load_medabstain("NA", **load_kwargs))
-    records, variant = load_predictions(input_path)
+    records, variant, metadata = load_predictions(input_path)
     examples = list(load_medabstain(variant, **load_kwargs))
 
     calibration = (
@@ -182,6 +183,15 @@ def main():
     summary = {
         "source_predictions": input_path.name,
         "config": {
+            # Model identity and training compute, from the sidecar.
+            **{
+                key: metadata[key]
+                for key in (
+                    "model_tag", "checkpoint", "model_revision",
+                    "prompt_version", "git_commit",
+                )
+                if key in metadata
+            },
             "variant": variant,
             "seed": args.seed,
             "cal_fraction": args.cal_fraction,

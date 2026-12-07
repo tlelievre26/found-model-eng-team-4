@@ -81,6 +81,11 @@ def load_aggregate_metrics(path):
             "cal_fraction",
             "alpha",
             "batch_size",
+            "model_tag",
+            "checkpoint",
+            "model_revision",
+            "prompt_version",
+            "git_commit",
         )
         if key in config
     }
@@ -108,7 +113,10 @@ def main():
     config, metrics = load_aggregate_metrics(args.metrics)
 
     variant = config.get("variant", "unknown")
-    name = f"medabstain-{variant}-base-recomputed"
+    model_tag = config.get("model_tag", "unknown")
+    name = f"medabstain-{variant}-{model_tag}-recomputed"
+    # Plot at the checkpoint's training compute; the base model is 0.
+    compute = config.get("checkpoint") or {"step": 0, "tokens_seen": 0}
 
     if args.dry_run:
         print(json.dumps({
@@ -119,7 +127,11 @@ def main():
         return
 
     with wl.start_run(name, config, job_type="eval"):
-        wl.log_eval(metrics, step=0, tokens_seen=0)
+        wl.log_eval(
+            metrics,
+            step=compute["step"],
+            tokens_seen=compute["tokens_seen"],
+        )
 
     print(f"Logged aggregate metrics for {variant} to W&B")
 
