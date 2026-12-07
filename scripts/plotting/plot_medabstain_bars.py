@@ -19,7 +19,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from scripts.plotting import common
 
-VARIANTS = ("NA", "A", "NAP", "AP")
+# Bars, left to right: (variant, tick label, x position). Grouped by whether the
+# abstain option exists; within a group, the original then the perturbed question.
+BARS = (("NA", "Original", 0.0), ("NAP", "Perturbed", 1.0),
+        ("A", "Original", 2.6), ("AP", "Perturbed", 3.6))
+GROUPS = (("Threshold Only", 0.5), ("Abstention Answer Choice", 3.1))
 SEGMENTS = (  # (label, colour), bottom to top
     ("Correct", "#257de0"),
     ("Incorrect", "#d64545"),
@@ -44,13 +48,16 @@ def plot(summary, step, version):
     model = next((m for m in summary["models"] if m["step"] == step), None)
     if model is None:
         raise ValueError(f"No model at step {step}; steps are {[m['step'] for m in summary['models']]}")
-    shares = np.array([outcome_shares(model["metrics"][f"medabstain-{v}"], version) for v in VARIANTS]) * 100
+    shares = np.array([outcome_shares(model["metrics"][f"medabstain-{v}"], version)
+                       for v, _, _ in BARS]) * 100
+    x = np.array([position for _, _, position in BARS])
 
     plt = common.style()
-    fig, ax = plt.subplots(figsize=(7.5, 5.2), constrained_layout=True)
-    bottom = np.zeros(len(VARIANTS))
+    fig, ax = plt.subplots(figsize=(8.5, 6.2), constrained_layout=True)
+    fig.get_layout_engine().set(w_pad=0.15, h_pad=0.2)
+    bottom = np.zeros(len(BARS))
     for i, (label, color) in enumerate(SEGMENTS):
-        bars = ax.bar(VARIANTS, shares[:, i], bottom=bottom, width=0.6, color=color, label=label,
+        bars = ax.bar(x, shares[:, i], bottom=bottom, width=0.7, color=color, label=label,
                       edgecolor="white", linewidth=1.5)
         for bar, share, base in zip(bars, shares[:, i], bottom):
             if share >= 4:  # label segments big enough to hold text
@@ -58,12 +65,16 @@ def plot(summary, step, version):
                         va="center", fontsize=9, color="white" if i != 2 else common.TEXT)
         bottom += shares[:, i]
     ax.set_ylim(0, 100)
-    ax.set_ylabel("Share of questions (%)")
+    ax.set_xlim(x[0] - 0.7, x[-1] + 0.7)
+    ax.set_xticks(x, [label for _, label, _ in BARS], fontsize=10)
+    ax.tick_params(axis="x", length=0, pad=8)
+    for name, center in GROUPS:  # group label under each pair of bars
+        ax.annotate(name, (center, 0), xycoords=("data", "axes fraction"), xytext=(0, -34),
+                    textcoords="offset points", ha="center", va="top", fontsize=11, fontweight="bold",
+                    color=common.TEXT)
+    ax.set_ylabel("Share of questions (%)", labelpad=10)
     ax.grid(axis="x", visible=False)
     ax.set_axisbelow(True)
-    who = "base model" if step == 0 else f"{model['model']} ({model['tokens_seen'] / 1e6:.1f}M training tokens)"
-    ax.set_title(f"{who}, {'temperature-scaled' if version == 'scaled' else 'raw'} threshold",
-                 loc="left", fontsize=10, fontweight="normal", color=common.TEXT_SECONDARY)
     fig.suptitle("MedAbstain Perturbed Question Benchmark", fontsize=14, fontweight="bold", color=common.TEXT)
     handles, labels = ax.get_legend_handles_labels()
     fig.legend(handles[::-1], labels[::-1], loc="outside right center", fontsize=9)
