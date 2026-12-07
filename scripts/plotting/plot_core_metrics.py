@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.plotting import common
 
 SCALE = 1e6  # tokens per x-axis unit
-BAND_ALPHA = 0.45  # opacity of the 95% interval bands
+BAND_ALPHA = 0.2  # opacity of the 95% interval bands
 
 
 def at_threshold(quantity):
