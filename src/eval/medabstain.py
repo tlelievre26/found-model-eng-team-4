@@ -107,7 +107,9 @@ def evaluate_medabstain(
     # Confidence-threshold abstention, with T and thresholds fit on MedMCQA.
     if calibration is not None:
         metrics.update(
-            compute_threshold_metrics(probabilities, answers, calibration)
+            compute_threshold_metrics(
+                probabilities, answers, abstain_options, calibration
+            )
         )
 
     metrics["variant"] = variant

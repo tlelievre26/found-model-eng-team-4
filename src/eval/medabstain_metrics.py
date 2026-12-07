@@ -7,10 +7,11 @@ from .selective import selective_at_threshold
 
 
 def compute_abstention_metrics(probabilities, answers, abstain_options):
-    """Evaluate explicit abstention for A/AP variants.
+    """Evaluate abstain_choice (choosing the abstain option) for A/AP variants.
 
-    Accuracy counts an abstention as incorrect.
-    Accuracy among answered excludes predicted abstentions.
+    Accuracy counts an abstain_choice as incorrect.
+    Accuracy among answered excludes questions with an abstain_choice.
+    Confidence-threshold abstention is compute_threshold_metrics.
     """
     if not probabilities or not (
         len(probabilities) == len(answers) == len(abstain_options)
@@ -44,14 +45,14 @@ def compute_abstention_metrics(probabilities, answers, abstain_options):
 
     return {
         "accuracy": base["accuracy"],
-        "abstention_rate": abstained / n,
+        "abstain_choice_rate": abstained / n,
         "answer_coverage": answered / n,
         "accuracy_among_answered": (
             correct_answered / answered if answered else None
         ),
         "n": n,
         "n_answered": answered,
-        "n_abstained": abstained,
+        "n_abstain_choice": abstained,
     }
 
 
@@ -195,39 +196,105 @@ def compute_conformal_metrics(
     }
 
 
-def compute_threshold_metrics(probabilities, answers, calibration):
+def _threshold_confidences(probabilities, temperature=None):
+    """Confidence of each predicted letter, raw or temperature-scaled."""
+    predictions = [max(sorted(p), key=p.get) for p in probabilities]
+    if temperature is not None:
+        probabilities = apply_temperature(probabilities, temperature)
+    return [p[pred] for p, pred in zip(probabilities, predictions)]
+
+
+def abstention_flags(probabilities, abstain_options, threshold, temperature=None):
+    """Per-question abstention under the combined rule.
+
+    For each question return ``abstain_choice`` (the model's top option is the
+    abstain option; never true for NA/NAP, whose abstain_option is None),
+    ``abstain_threshold`` (its confidence is below ``threshold``; raw, or
+    scaled when ``temperature`` is given) and ``abstained`` (either one).
+    """
+    if not probabilities or len(probabilities) != len(abstain_options):
+        raise ValueError("Inputs must have equal, nonzero lengths")
+    confidences = _threshold_confidences(probabilities, temperature)
+    flags = []
+    for probs, option, confidence in zip(
+        probabilities, abstain_options, confidences
+    ):
+        if option is not None and option not in probs:
+            raise ValueError("Invalid abstention option")
+        choice = option is not None and max(sorted(probs), key=probs.get) == option
+        below = confidence < threshold
+        flags.append({
+            "abstain_choice": choice,
+            "abstain_threshold": below,
+            "abstained": choice or below,
+        })
+    return flags
+
+
+def compute_threshold_metrics(probabilities, answers, abstain_options, calibration):
     """Confidence-threshold abstention with a calibration.json from #23.
 
     Uses the MedMCQA-fitted temperature and thresholds unchanged; nothing is
     fit on MedAbstain. Reports both operating points: raw confidence against
     raw_threshold, and temperature-scaled confidence (the scaled probability
-    of the predicted letter) against scaled_threshold. A question is answered
-    when confidence >= threshold, as in #34's selective_at_threshold.
+    of the predicted letter) against scaled_threshold.
+
+    A question is abstained on if the model chose the abstain option
+    (abstain_choice) or its confidence is below the threshold
+    (abstain_threshold), and answered otherwise; confidence >= threshold is
+    accepted, as in #34's selective_at_threshold. ``<version>_abstain_rate``
+    is the share abstained by either mechanism, and the two mechanisms can
+    overlap. ``<version>_coverage`` and ``<version>_selective_accuracy`` are
+    over the questions answered. abstain_choice_rate does not depend on the
+    threshold, so compute_abstention_metrics reports it once.
     """
-    if not probabilities or len(probabilities) != len(answers):
+    if not probabilities or not (
+        len(probabilities) == len(answers) == len(abstain_options)
+    ):
         raise ValueError("Inputs must have equal, nonzero lengths")
 
     # Validate answer labels, probability values, and distributions.
     compute_metrics(probabilities, answers)
 
+    n = len(answers)
     predictions = [max(sorted(p), key=p.get) for p in probabilities]
     correct = [pred == answer for pred, answer in zip(predictions, answers)]
-    scaled = apply_temperature(probabilities, calibration["temperature"])
-    confidences = {
-        "raw": [p[pred] for p, pred in zip(probabilities, predictions)],
-        "scaled": [p[pred] for p, pred in zip(scaled, predictions)],
-    }
 
     metrics = {
         "temperature": calibration["temperature"],
         "raw_threshold": calibration["raw_threshold"],
         "scaled_threshold": calibration["scaled_threshold"],
     }
-    for version, values in confidences.items():
-        point = selective_at_threshold(
-            values, correct, calibration[f"{version}_threshold"]
+    for version, temperature in (
+        ("raw", None), ("scaled", calibration["temperature"])
+    ):
+        threshold = calibration[f"{version}_threshold"]
+        confidences = _threshold_confidences(probabilities, temperature)
+        flags = abstention_flags(
+            probabilities, abstain_options, threshold, temperature
         )
-        metrics[f"{version}_coverage"] = point["coverage"]
-        metrics[f"{version}_selective_accuracy"] = point["selective_accuracy"]
+        # The threshold alone, over every question.
+        threshold_only = selective_at_threshold(confidences, correct, threshold)
+        # Combined: apply the threshold to questions without an abstain_choice.
+        kept = [i for i, f in enumerate(flags) if not f["abstain_choice"]]
+        if kept:
+            point = selective_at_threshold(
+                [confidences[i] for i in kept],
+                [correct[i] for i in kept],
+                threshold,
+            )
+            coverage = point["coverage"] * len(kept) / n
+            selective_accuracy = point["selective_accuracy"]
+        else:
+            coverage, selective_accuracy = 0.0, None
+
+        metrics[f"{version}_abstain_threshold_rate"] = (
+            1 - threshold_only["coverage"]
+        )
+        metrics[f"{version}_abstain_rate"] = (
+            sum(f["abstained"] for f in flags) / n
+        )
+        metrics[f"{version}_coverage"] = coverage
+        metrics[f"{version}_selective_accuracy"] = selective_accuracy
 
     return metrics

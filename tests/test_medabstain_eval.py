@@ -102,11 +102,12 @@ def test_evaluate_all_variants(variant):
     assert all("question" not in r for r in records)
 
     if variant in ("A", "AP"):
-        assert metrics["abstention_rate"] == 0.0
+        assert metrics["abstain_choice_rate"] == 0.0
         assert metrics["answer_coverage"] == 1.0
         assert metrics["accuracy_among_answered"] == pytest.approx(0.5)
     else:
-        assert "abstention_rate" not in metrics
+        assert "abstain_choice_rate" not in metrics
+    assert "abstention_rate" not in metrics
 
 
 def test_threshold_metrics_need_calibration():
@@ -127,8 +128,11 @@ def test_threshold_metrics_need_calibration():
     )
     # Every question has confidence 0.6: answered raw, abstained scaled.
     assert with_cal["raw_coverage"] == 1.0
+    assert with_cal["raw_abstain_rate"] == 0.0
     assert with_cal["raw_selective_accuracy"] == pytest.approx(0.5)
     assert with_cal["scaled_coverage"] == 0.0
+    assert with_cal["scaled_abstain_threshold_rate"] == 1.0
+    assert with_cal["scaled_abstain_rate"] == 1.0
     assert with_cal["temperature"] == 1.0
 
 
