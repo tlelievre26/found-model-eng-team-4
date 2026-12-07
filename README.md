@@ -177,6 +177,35 @@ sbatch scripts/slurm/sweep.sbatch configs/sweep.yaml
   checkpoints, resume, hardware, and how to convert to L4 GPU-hours.
 - [`docs/wandb_metrics.md`](docs/wandb_metrics.md): every metric the pipeline logs and what to look for.
 
+## MedMCQA Training Compute Estimate (Issue #13)
+
+These numbers were computed after the fact, as part of #13, separately from the training pipeline (#7). The sweep and main-run budgets in `configs/` were set before them and did not use them.
+
+Token counts were computed using the deduplicated MedMCQA training split, the shared `build_messages(ex, include_answer=True)` formatter, and the Qwen3-4B-Instruct-2507 tokenizer.
+
+| Metric | Value |
+|---|---:|
+| Training examples | 158,146 |
+| Total tokens per epoch | 11,861,451 |
+| Mean tokens per example | 75.00 |
+| Maximum tokens per example | 472 |
+| Benchmark GPU | NVIDIA RTX A6000 |
+| Derived training throughput | ~1,029 tokens/sec |
+| Derived effective throughput | ~977 tokens/sec |
+| Estimated training time per epoch | ~3.20 hours |
+| Estimated GPU-hours per epoch (including overhead) | ~3.37 hours |
+| Illustrative GPU price | $0.71/hour |
+| Estimated cost per epoch | ~$2.39 |
+
+### Methodology
+
+Token counts include the question, answer options, assistant answer, and Qwen chat template tokens, without padding or truncation.
+
+Throughput estimates are derived from the `lr5e-05_r32` sweep checkpoint, which processed 2,965,496 tokens in 0.80074 training hours and recorded 0.84311 GPU-hours.
+
+The cost estimate assumes $0.71 per GPU-hour. The benchmark was performed on an NVIDIA RTX A6000, not the team's GCP NVIDIA L4. These values are illustrative and should not be interpreted as actual A6000 billing costs or measured L4 performance. L4-specific budgeting requires its own throughput benchmark.
+
+
 ## Team usage rules
 - **Work on a branch.** Clone into your own home directory, create a branch for your work, and merge into `main` through a pull request.
 - **Large files go in `/shared`, never in git.** This includes data, model weights, and checkpoints. MedAbstain's license (CC-BY-NC) means we must not re-upload it.
