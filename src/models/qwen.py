@@ -5,6 +5,7 @@ from typing import Callable, Mapping, Sequence
 import torch
 
 from src.utils.paths import MODELS_DIR
+from src.eval.calibration import apply_temperature, load_calibration
 
 
 MODEL_ID = "Qwen/Qwen3-4B-Instruct-2507"
@@ -45,7 +46,10 @@ class QwenWrapper:
     """
 
     def __init__(self, model_path=DEFAULT_MODEL_PATH, *, prompt_fn: Callable | None = None,
-                 adapter_path=None, model=None, tokenizer=None):
+                 adapter_path=None, model=None, tokenizer=None, calibration_path=None):
+        self.calibration_path = str(calibration_path) if calibration_path is not None else None
+        self.calibration = load_calibration(calibration_path) if calibration_path is not None else None
+        self._explicit_calibration = calibration_path is not None
         if prompt_fn is None:
             from src.data.medqa_datasets.prompts import build_messages
             prompt_fn = build_messages
@@ -78,11 +82,17 @@ class QwenWrapper:
         path = Path(path).expanduser()
         if not (path / "adapter_config.json").is_file():
             raise FileNotFoundError(f"Local PEFT adapter config missing: {path}")
+        calibration_path = path / "calibration.json"
+        calibration = (load_calibration(calibration_path)
+                       if not self._explicit_calibration and calibration_path.is_file() else None)
         from peft import PeftModel
         self.model = PeftModel.from_pretrained(
             self.model, str(path), is_trainable=False, local_files_only=True,
         ).eval()
         self.adapter_path = str(path)
+        if not self._explicit_calibration:
+            self.calibration = calibration
+            self.calibration_path = str(calibration_path) if calibration is not None else None
 
     def _prepare(self, example):
         options = example.get("options")
@@ -125,7 +135,17 @@ class QwenWrapper:
         was_training = getattr(self.model, "training", None)
         self.model.eval()
         try:
-            return self._score_batches(examples, batch_size)
+            results = self._score_batches(examples, batch_size)
+            if self.calibration is not None and results:
+                scaled = apply_temperature([r["probabilities"] for r in results],
+                                           self.calibration["temperature"])
+                for result, probabilities in zip(results, scaled):
+                    # Never replace raw fields: training and evaluate() depend on them.
+                    confidence = probabilities[result["prediction"]]
+                    result.update(scaled_probabilities=probabilities,
+                                  scaled_confidence=confidence,
+                                  abstain=confidence < self.calibration["scaled_threshold"])
+            return results
         finally:
             if was_training is not None:
                 self.model.train(was_training)
@@ -162,3 +182,4 @@ class QwenWrapper:
                     results.append({"probabilities": probabilities,
                                     "prediction": max(probabilities, key=probabilities.get)})
         return results
+

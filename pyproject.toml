@@ -23,6 +23,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest==9.2.0"]
+plots = ["matplotlib==3.10.8"]
 
 [tool.setuptools.packages.find]
 include = ["src", "src.*"]
@@ -32,3 +33,4 @@ testpaths = ["tests"]
 markers = [
     "real_data: needs the built splits and network access, slow; skipped unless --run-real-data is given",
 ]
+
