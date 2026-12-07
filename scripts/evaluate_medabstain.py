@@ -77,18 +77,6 @@ def main():
             flush=True,
         )
 
-    metrics, records = evaluate_medabstain(
-        model,
-        examples,
-        na_examples,
-        variant=args.variant,
-        batch_size=args.batch_size,
-        seed=args.seed,
-        cal_fraction=args.cal_fraction,
-        alpha=args.alpha,
-        calibration=model.calibration,
-    )
-
     # All per-question records remain in the shared EVAL_DIR.
     output_dir = paths.EVAL_DIR
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -102,24 +90,35 @@ def main():
     predictions_path = output_dir / f"{name}.jsonl"
     metrics_path = output_dir / f"{name}.metrics.json"
 
-    # Never overwrite an existing evaluation.
-    with predictions_path.open("x", encoding="utf-8") as f:
-        for record in records:
-            f.write(json.dumps(record, allow_nan=False) + "\n")
-
-    summary = {
-        "metrics": metrics,
-        "config": {
-            "variant": args.variant,
-            "model_path": str(args.model_path),
-            "adapter": args.adapter,
-            "calibration_path": model.calibration_path,
-            "seed": args.seed,
-            "cal_fraction": args.cal_fraction,
-            "alpha": args.alpha,
-            "batch_size": args.batch_size,
-        },
+    config = {
+        "dataset": "medabstain",
+        "variant": args.variant,
+        "model_path": str(args.model_path),
+        "adapter": args.adapter,
+        "calibration_path": model.calibration_path,
+        "seed": args.seed,
+        "cal_fraction": args.cal_fraction,
+        "alpha": args.alpha,
+        "batch_size": args.batch_size,
     }
+
+    # evaluate() writes the predictions (JSONL plus its .meta.json sidecar,
+    # in the shared format of #12/#34) and never overwrites an existing file.
+    metrics, _ = evaluate_medabstain(
+        model,
+        examples,
+        na_examples,
+        variant=args.variant,
+        output_path=predictions_path,
+        metadata=config,
+        batch_size=args.batch_size,
+        seed=args.seed,
+        cal_fraction=args.cal_fraction,
+        alpha=args.alpha,
+        calibration=model.calibration,
+    )
+
+    summary = {"metrics": metrics, "config": config}
 
     with metrics_path.open("x", encoding="utf-8") as f:
         json.dump(summary, f, indent=2, allow_nan=False)

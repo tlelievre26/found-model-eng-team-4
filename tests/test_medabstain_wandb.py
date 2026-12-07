@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 
 from scripts import evaluate_medabstain as cli
+from src.eval import evaluate
 
 
 def test_wandb_logs_aggregate_only(monkeypatch, tmp_path):
@@ -38,14 +39,10 @@ def test_wandb_logs_aggregate_only(monkeypatch, tmp_path):
         ),
     )
 
-    records = [
-        {
-            "id": "question-1",
-            "probabilities": {"A": 0.8, "B": 0.2},
-            "answer": "A",
-            "prediction": "A",
-        }
-    ]
+    class FakeScorer:
+        def score_batch(self, examples, batch_size=16):
+            return [{"probabilities": {"A": 0.8, "B": 0.2}, "prediction": "A"}
+                    for _ in examples]
 
     metrics = {
         "accuracy": 1.0,
@@ -55,10 +52,15 @@ def test_wandb_logs_aggregate_only(monkeypatch, tmp_path):
         "accuracy_among_answered": None,
     }
 
+    def fake_evaluate_medabstain(model, examples, na_examples, *,
+                                 output_path, metadata, **kwargs):
+        # Write per-question outputs exactly as the real path does.
+        evaluate(FakeScorer(), examples, output_path=output_path,
+                 metadata=metadata)
+        return metrics, []
+
     monkeypatch.setattr(
-        cli,
-        "evaluate_medabstain",
-        lambda *args, **kwargs: (metrics, records),
+        cli, "evaluate_medabstain", fake_evaluate_medabstain
     )
 
     # Use a temporary output directory.

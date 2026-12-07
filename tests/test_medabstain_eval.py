@@ -3,7 +3,8 @@
 
 import pytest
 
-from src.eval.medabstain import evaluate_medabstain
+from src.eval.medabstain import compute_medabstain_metrics, evaluate_medabstain
+from src.eval.predictions import load_predictions
 
 
 class FakeModel:
@@ -67,17 +68,20 @@ def make_examples(variant):
 
 
 @pytest.mark.parametrize("variant", ["NA", "A", "NAP", "AP"])
-def test_evaluate_all_variants(variant):
+def test_evaluate_all_variants(variant, tmp_path):
     model = FakeModel()
 
     na_examples = make_examples("NA")
     examples = make_examples(variant)
+    output_path = tmp_path / f"medabstain-{variant}.jsonl"
 
     metrics, records = evaluate_medabstain(
         model,
         examples,
         na_examples,
         variant=variant,
+        output_path=output_path,
+        metadata={"dataset": "medabstain", "variant": variant},
         batch_size=16,
         seed=42,
         cal_fraction=0.3,
@@ -101,6 +105,24 @@ def test_evaluate_all_variants(variant):
     assert all("probabilities" in r for r in records)
     assert all("question" not in r for r in records)
 
+    # Saved in evaluate()'s format, readable by #34's load_predictions.
+    rows, info = load_predictions(output_path, expected_examples=examples)
+    assert rows == records
+    assert info["metadata"]["variant"] == variant
+    assert {"confidence", "correct"} <= set(rows[0])
+
+    # Recomputing from the saved rows gives the same metrics.
+    assert compute_medabstain_metrics(
+        rows, examples, na_examples, variant=variant
+    ) == metrics
+
+    # Existing outputs are never overwritten.
+    with pytest.raises(FileExistsError):
+        evaluate_medabstain(
+            model, examples, na_examples,
+            variant=variant, output_path=output_path,
+        )
+
     if variant in ("A", "AP"):
         assert metrics["abstain_choice_rate"] == 0.0
         assert metrics["answer_coverage"] == 1.0
@@ -110,12 +132,13 @@ def test_evaluate_all_variants(variant):
     assert "abstention_rate" not in metrics
 
 
-def test_threshold_metrics_need_calibration():
+def test_threshold_metrics_need_calibration(tmp_path):
     na_examples = make_examples("NA")
     kwargs = dict(variant="NA", batch_size=16, seed=42)
 
     without, _ = evaluate_medabstain(
-        FakeModel(), na_examples, na_examples, **kwargs
+        FakeModel(), na_examples, na_examples,
+        output_path=tmp_path / "without.jsonl", **kwargs
     )
     assert "raw_coverage" not in without
 
@@ -124,6 +147,7 @@ def test_threshold_metrics_need_calibration():
     }
     with_cal, _ = evaluate_medabstain(
         FakeModel(), na_examples, na_examples,
+        output_path=tmp_path / "with.jsonl",
         calibration=calibration, **kwargs,
     )
     # Every question has confidence 0.6: answered raw, abstained scaled.
@@ -136,11 +160,13 @@ def test_threshold_metrics_need_calibration():
     assert with_cal["temperature"] == 1.0
 
 
-def test_invalid_variant():
+def test_invalid_variant(tmp_path):
     with pytest.raises(ValueError):
         evaluate_medabstain(
             FakeModel(),
             make_examples("NA"),
             make_examples("NA"),
             variant="INVALID",
+            output_path=tmp_path / "invalid.jsonl",
         )
+    assert not (tmp_path / "invalid.jsonl").exists()

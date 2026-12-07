@@ -1,6 +1,7 @@
 
 """MedAbstain evaluation over model option probabilities."""
 
+from .evaluate import evaluate
 from .metrics import compute_metrics
 from .medabstain_metrics import (
     compute_abstention_metrics,
@@ -8,6 +9,7 @@ from .medabstain_metrics import (
     compute_threshold_metrics,
 )
 from .medabstain_split import make_stratified_split, apply_split
+from .predictions import load_predictions
 
 
 def evaluate_medabstain(
@@ -16,6 +18,8 @@ def evaluate_medabstain(
     na_examples,
     *,
     variant,
+    output_path,
+    metadata=None,
     batch_size=16,
     seed=42,
     cal_fraction=0.3,
@@ -27,8 +31,52 @@ def evaluate_medabstain(
     ``calibration`` is a loaded #23 calibration.json (e.g. the wrapper's
     ``calibration`` attribute). Without one, threshold-based abstention
     metrics are skipped.
-    Returns aggregate metrics and per-question predictions.
-    The caller must save predictions only under paths.EVAL_DIR.
+    Per-question outputs are written by evaluate() to ``output_path`` (JSONL
+    plus its .meta.json sidecar); keep it under paths.EVAL_DIR.
+    Returns aggregate metrics and the saved per-question rows.
+    """
+    if variant not in ("NA", "A", "NAP", "AP"):
+        raise ValueError("Unknown MedAbstain variant")
+
+    examples = list(examples)
+
+    # Score every question with the shared evaluator and output format.
+    evaluate(
+        model, examples, batch_size,
+        output_path=output_path, metadata=metadata,
+    )
+    rows, _ = load_predictions(output_path, expected_examples=examples)
+
+    metrics = compute_medabstain_metrics(
+        rows,
+        examples,
+        na_examples,
+        variant=variant,
+        seed=seed,
+        cal_fraction=cal_fraction,
+        alpha=alpha,
+        calibration=calibration,
+    )
+    return metrics, rows
+
+
+def compute_medabstain_metrics(
+    rows,
+    examples,
+    na_examples,
+    *,
+    variant,
+    seed=42,
+    cal_fraction=0.3,
+    alpha=0.1,
+    n_bins=15,
+    calibration=None,
+):
+    """Aggregate metrics for one variant from evaluate()'s saved rows.
+
+    ``rows`` must be in the order of ``examples`` (the loader's records,
+    which supply each question's abstain_option). Needs no model, so the
+    batch evaluation (#26) can call it on saved outputs.
     """
     if variant not in ("NA", "A", "NAP", "AP"):
         raise ValueError("Unknown MedAbstain variant")
@@ -42,20 +90,15 @@ def evaluate_medabstain(
     )
     cp_calibration, cp_test = apply_split(examples, cal_ids, test_ids)
 
-    # Score every question with the existing QwenWrapper API.
-    predictions = model.score_batch(
-        examples, batch_size=batch_size
-    )
-
-    if len(predictions) != len(examples):
-        raise ValueError("Wrong number of predictions")
+    if [row["id"] for row in rows] != [ex["id"] for ex in examples]:
+        raise ValueError("Predictions do not match the variant's questions")
 
     probabilities = []
     answers = []
     abstain_options = []
     records = []
 
-    for ex, result in zip(examples, predictions):
+    for ex, result in zip(examples, rows):
         probs = result["probabilities"]
         prediction = max(sorted(probs), key=probs.get)
 
@@ -78,7 +121,7 @@ def evaluate_medabstain(
         })
 
     # Full-variant accuracy, NLL, ECE.
-    metrics = compute_metrics(probabilities, answers)
+    metrics = compute_metrics(probabilities, answers, n_bins=n_bins)
 
     # Explicit abstention exists only for A and AP.
     if variant in ("A", "AP"):
@@ -116,4 +159,4 @@ def evaluate_medabstain(
     metrics["split_seed"] = seed
     metrics["cal_fraction"] = cal_fraction
 
-    return metrics, records
+    return metrics
