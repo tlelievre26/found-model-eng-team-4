@@ -133,6 +133,7 @@ def test_partial_and_stale_prediction_cache_rejected(monkeypatch, tmp_path):
 
 
 def test_plot_demo_uses_hp_dev_and_saved_temperature(monkeypatch, tmp_path):
+    pytest.importorskip("matplotlib")
     args, _ = setup_run(monkeypatch, tmp_path, checkpoints=False)
     calibration, = cli.run(args)
     examples = data.load_splits("medmcqa", args.data_dir)["hp_dev"]
