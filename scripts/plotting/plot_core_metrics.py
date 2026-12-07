@@ -56,8 +56,9 @@ def plot(summary):
                 plt.Rectangle((0, 0), 1, 1, color=common.TEXT_SECONDARY, alpha=BAND_ALPHA["raw"],
                               label="95% bootstrap CI")]
     fig.legend(handles=handles, loc="outside lower center", ncol=len(handles), fontsize=9)
-    fig.suptitle("Held-out Evaluation Performance Metrics", fontsize=12, x=0.01, ha="left",
+    fig.suptitle("Held-out Evaluation Performance Metrics", fontsize=14, fontweight="bold",
                  color=common.TEXT)
+    fig.get_layout_engine().set(h_pad=0.1)  # space between the title and the panels
     return fig
 
 
