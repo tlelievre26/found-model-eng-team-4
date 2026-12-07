@@ -53,7 +53,7 @@ def plot(summary, step, version):
     x = np.array([position for _, _, position in BARS])
 
     plt = common.style()
-    fig, ax = plt.subplots(figsize=(8.5, 6.2), constrained_layout=True)
+    fig, ax = plt.subplots(figsize=(10, 5.2), constrained_layout=True)
     fig.get_layout_engine().set(w_pad=0.15, h_pad=0.2)
     bottom = np.zeros(len(BARS))
     for i, (label, color) in enumerate(SEGMENTS):
