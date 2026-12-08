@@ -1,10 +1,9 @@
 """Accuracy, ECE, selective accuracy and coverage against training tokens.
 
-Everything is temperature-scaled: ECE uses the scaled probabilities, and
-selective accuracy and coverage are the operating point at each model's stored
-scaled threshold (chosen for 80% coverage on MedMCQA thresh, then applied
-unchanged to each test split). Accuracy is the same either way. The figure
-itself doesn't say "scaled"; that's left to the presenter.
+ECE is drawn both temperature-scaled (solid) and unscaled (dashed). Selective
+accuracy and coverage are temperature-scaled only: the operating point at each
+model's stored scaled threshold (chosen for 80% coverage on MedMCQA thresh, then
+applied unchanged to each test split). Accuracy is the same either way.
 
 MedMCQA test, MedQA test and MedAbstain NA share each panel in fixed colours.
 Shaded bands are 95% bootstrap intervals. The base model is the point at 0 tokens.
@@ -34,28 +33,31 @@ def at_threshold(quantity):
                         else f"scaled_threshold_{quantity}")
 
 
-# (title, metric name for a split tag)
+# (title, metric name for a split tag, unscaled metric name for a split tag or None)
 PANELS = (
-    ("Accuracy", lambda tag: "accuracy"),
-    ("ECE", lambda tag: "scaled_ece"),
-    ("Selective accuracy", at_threshold("selective_accuracy")),
-    ("Coverage", at_threshold("coverage")),
+    ("Accuracy", lambda tag: "accuracy", None),
+    ("ECE", lambda tag: "scaled_ece", lambda tag: "ece"),
+    ("Selective accuracy", at_threshold("selective_accuracy"), None),
+    ("Coverage", at_threshold("coverage"), None),
 )
 
 
-def draw_line(ax, summary, tag, metric, color):
+def draw_line(ax, summary, tag, metric, color, *, dashed=False):
     tokens, value, low, high = common.series(summary, tag, metric)
     x = tokens / SCALE
     ax.fill_between(x, low, high, color=color, alpha=BAND_ALPHA, linewidth=0)
-    ax.plot(x, value, color=color, marker="o", markersize=3.5)
+    ax.plot(x, value, color=color, linestyle="--" if dashed else "-",
+            marker=None if dashed else "o", markersize=3.5)
 
 
 def plot(summary):
     plt = common.style()
     fig, axes = plt.subplots(1, len(PANELS), figsize=(21, 4.6), constrained_layout=True)
-    for ax, (title, metric) in zip(axes, PANELS):
+    for ax, (title, metric, unscaled) in zip(axes, PANELS):
         for (tag, _), color in zip(common.DATASETS, common.COLORS):
             draw_line(ax, summary, tag, metric(tag), color)
+            if unscaled:
+                draw_line(ax, summary, tag, unscaled(tag), color, dashed=True)
         common.mark_epochs(ax, summary, SCALE)
         ax.set_title(title, loc="left")
         ax.set_xlabel("Training tokens (millions)")
@@ -66,6 +68,10 @@ def plot(summary):
 
     handles = [plt.Line2D([], [], color=c, marker="o", markersize=3.5, label=l)
                for (_, l), c in zip(common.DATASETS, common.COLORS)]
+    handles += [plt.Line2D([], [], color=common.TEXT_SECONDARY, marker="o", markersize=3.5,
+                           label="Temperature-scaled"),
+                plt.Line2D([], [], color=common.TEXT_SECONDARY, linestyle="--",
+                           label="Unscaled (ECE only)")]
     handles.append(plt.Rectangle((0, 0), 1, 1, color=common.TEXT_SECONDARY, alpha=BAND_ALPHA,
                                  label="95% bootstrap CI"))
     fig.legend(handles=handles, loc="outside lower center", ncol=len(handles), fontsize=9)
