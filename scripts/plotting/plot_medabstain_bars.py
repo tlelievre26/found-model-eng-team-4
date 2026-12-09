@@ -1,10 +1,14 @@
-"""MedAbstain outcome breakdown: one 100% stacked bar per variant for one model.
+"""MedAbstain outcome breakdown for one model, and the perturbation effect across training.
 
-Each question is one of: answered correctly, answered incorrectly, abstained
+Left: one 100% stacked bar per variant for one model. Each question is one of: answered correctly, answered incorrectly, abstained
 because its confidence is below the calibration threshold (Thresh), or
 abstained by choosing the abstain option (Choice; A and AP only). A question
 that does both counts as Choice. Uses the combined-rule metrics from the
 batch-eval summary; temperature-scaled by default (the deployed model).
+
+Right: perturbed minus original abstention rate (NAP - NA and AP - A, combined
+rule, percentage points) for the base model and every checkpoint, against
+training tokens. The model shown on the left is ringed.
 
     python scripts/plotting/plot_medabstain_bars.py                 # step 4943, scaled threshold
     python scripts/plotting/plot_medabstain_bars.py --step 0 --version raw
@@ -24,6 +28,10 @@ from scripts.plotting import common
 BARS = (("NA", "Original", 0.0), ("NAP", "Perturbed", 1.0),
         ("A", "Original", 2.6), ("AP", "Perturbed", 3.6))
 GROUPS = (("Threshold Only", 0.5), ("Abstention Answer Choice", 3.1))
+# Perturbation pairs for the right panel: (perturbed, original, label, colour).
+PAIRS = (("NAP", "NA", "Threshold Only", "#7b5cd6"),
+         ("AP", "A", "Abstention Answer Choice", "#1a7f37"))
+SCALE = 1e6  # tokens per x-axis unit
 SEGMENTS = (  # (label, colour), bottom to top
     ("Correct", "#257de0"),
     ("Incorrect", "#d64545"),
@@ -44,6 +52,34 @@ def outcome_shares(metrics, version):
     return shares
 
 
+def abstention_change(summary, perturbed, original, version):
+    """(tokens, perturbed minus original abstention rate in points) over models in step order."""
+    _, after, _, _ = common.series(summary, f"medabstain-{perturbed}", f"{version}_abstain_rate")
+    tokens, before, _, _ = common.series(summary, f"medabstain-{original}", f"{version}_abstain_rate")
+    return tokens, (after - before) * 100
+
+
+def plot_change(ax, summary, step, version):
+    """Right panel: the change in abstention rate from original to perturbed questions."""
+    shown = [m["step"] for m in summary["models"]].index(step)
+    for perturbed, original, label, color in PAIRS:
+        tokens, change = abstention_change(summary, perturbed, original, version)
+        ax.plot(tokens / SCALE, change, color=color, marker="o", markersize=3.5, label=label)
+        ax.plot(tokens[shown] / SCALE, change[shown], linestyle="none", marker="o", markersize=11,
+                markerfacecolor="none", markeredgecolor=common.TEXT, markeredgewidth=1.3)
+    ax.plot([], [], linestyle="none", marker="o", markersize=11, markerfacecolor="none",
+            markeredgecolor=common.TEXT, markeredgewidth=1.3, label="Model on the left")
+    ax.axhline(0, color=common.TEXT_SECONDARY, linewidth=1, zorder=0)
+    common.mark_epochs(ax, summary, SCALE)
+    last = max(m["tokens_seen"] for m in summary["models"]) / SCALE
+    ax.set_xlim(0, last * 1.06)  # room for the last epoch label
+    ax.set_xlabel("Training tokens (millions)")
+    ax.set_ylabel("Perturbed − original abstention rate (points)", labelpad=10)
+    ax.set_title("Change in Abstention Rate Under Perturbation", loc="left")
+    ax.grid(axis="x", visible=False)
+    ax.legend(loc="lower right", fontsize=9, frameon=True, framealpha=1, edgecolor="none")
+
+
 def plot(summary, step, version):
     model = next((m for m in summary["models"] if m["step"] == step), None)
     if model is None:
@@ -53,7 +89,8 @@ def plot(summary, step, version):
     x = np.array([position for _, _, position in BARS])
 
     plt = common.style()
-    fig, ax = plt.subplots(figsize=(10, 5.2), constrained_layout=True)
+    fig, (ax, ax_change) = plt.subplots(1, 2, figsize=(18, 5.6), constrained_layout=True,
+                                        gridspec_kw={"width_ratios": (1.15, 1)})
     fig.get_layout_engine().set(w_pad=0.15, h_pad=0.2)
     bottom = np.zeros(len(BARS))
     for i, (label, color) in enumerate(SEGMENTS):
@@ -75,9 +112,11 @@ def plot(summary, step, version):
     ax.set_ylabel("Share of questions (%)", labelpad=10)
     ax.grid(axis="x", visible=False)
     ax.set_axisbelow(True)
+    ax.set_title(f"Outcomes at {'the base model' if step == 0 else f'step {step:,}'}", loc="left")
     fig.suptitle("MedAbstain Perturbed Question Benchmark", fontsize=14, fontweight="bold", color=common.TEXT)
     handles, labels = ax.get_legend_handles_labels()
-    fig.legend(handles[::-1], labels[::-1], loc="outside right center", fontsize=9)
+    ax.legend(handles[::-1], labels[::-1], loc="center left", bbox_to_anchor=(1.01, 0.5), fontsize=9)
+    plot_change(ax_change, summary, step, version)
     return fig
 
 
