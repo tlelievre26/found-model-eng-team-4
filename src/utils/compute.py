@@ -1,5 +1,10 @@
 
-"""Training token and GPU cost estimates."""
+"""Token-based GPU-hour and cost estimates, for training and evaluation.
+
+Pair a token count with a throughput measured the same way: training `tokens_seen` with training tokens/s
+(scripts/benchmarks/training_throughput.py), or an evaluation set's padded tokens
+(QwenWrapper.count_tokens at batch 16) with the serving benchmark's batch_16.padded_tokens_per_second.
+"""
 
 from src.utils.wandb_logging import DEFAULT_GPU_HOURLY_USD
 
@@ -9,7 +14,7 @@ def tokens_to_cost(
     tokens_per_sec: float,
     gpu_hourly_usd: float = DEFAULT_GPU_HOURLY_USD,
 ) -> dict:
-    """Estimate single-GPU training hours and dollars."""
+    """Estimate single-GPU hours and dollars for `tokens` processed at `tokens_per_sec`."""
     if tokens < 0 or tokens_per_sec <= 0 or gpu_hourly_usd < 0:
         raise ValueError("Invalid tokens, throughput, or GPU price")
 

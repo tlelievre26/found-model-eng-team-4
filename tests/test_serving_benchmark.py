@@ -65,6 +65,12 @@ class Scorer:
         return [{"probabilities": {"A": 0.8, "B": 0.2}, "prediction": "A", "abstain": False}
                 for _ in rows]
 
+    def count_tokens(self, rows, batch_size):
+        # 10 tokens per question; batching pads to 12 per question.
+        self.calls.append(("count", batch_size))
+        return {"n": len(rows), "batch_size": batch_size, "prompt_tokens": 10 * len(rows),
+                "padded_tokens": (10 if batch_size == 1 else 12) * len(rows)}
+
 
 def test_fixed_workload_uses_string_ids_without_mutating_loader_order():
     rows = [{"id": value} for value in ("q-2", "q-1", "q-10")]
@@ -122,6 +128,14 @@ def test_warmup_load_time_cost_and_batch_memory_are_separate():
     assert result["batch_1"]["latency_p95_ms"] == 125
     assert result["batch_16"]["questions_per_second"] == 32
     assert result["batch_16"]["cost_per_1000_usd"] == pytest.approx(1000 / 32 / 3600 * .71)
+    assert result["batch_1"]["prompt_tokens"] == result["batch_1"]["padded_tokens"] == 190
+    assert result["batch_1"]["tokens_per_second"] == result["batch_1"]["padded_tokens_per_second"] == 80
+    assert (result["batch_16"]["prompt_tokens"], result["batch_16"]["padded_tokens"]) == (190, 228)
+    assert result["batch_16"]["tokens_per_second"] == 320
+    assert result["batch_16"]["padded_tokens_per_second"] == 384
+    # Token counting happens once per batch size, before any warm-up or timed scoring.
+    assert scorer.calls[:2] == [("count", 1), ("count", 16)]
+    scorer.calls = scorer.calls[2:]
     assert result["batch_1"]["peak_allocated_gib"] == 2
     assert result["batch_16"]["peak_allocated_gib"] == 4
     assert result["peak_memory"]["peak_allocated_gib"] == 6
@@ -142,6 +156,20 @@ def test_raw_or_incomplete_scoring_is_rejected():
             return []
     with pytest.raises(RuntimeError, match="number"):
         bench.score_checked(Short(), [{"id": "q"}], 1)
+
+
+@pytest.mark.parametrize("counts", [
+    {"n": 2, "batch_size": 16, "prompt_tokens": 20, "padded_tokens": 24},   # wrong workload size
+    {"n": 1, "batch_size": 1, "prompt_tokens": 20, "padded_tokens": 24},    # wrong batch size
+    {"n": 1, "batch_size": 16, "prompt_tokens": 0, "padded_tokens": 0},     # empty
+    {"n": 1, "batch_size": 16, "prompt_tokens": 24, "padded_tokens": 20},   # fewer padded than prompt
+])
+def test_inconsistent_token_counts_are_rejected(counts):
+    class Counter:
+        def count_tokens(self, rows, batch_size):
+            return counts
+    with pytest.raises(RuntimeError):
+        bench.count_tokens_checked(Counter(), [{"id": "q"}], 16)
 
 
 def test_current_wrapper_without_calibration_loader_is_rejected():
@@ -216,6 +244,8 @@ def test_checkpoint_calibration_test_split_logging_and_json_handoff(handoff, mon
     assert "private question" not in h.args.output.read_text()
     assert "prediction" not in h.args.output.read_text()
     assert "serving/batch_16/questions_per_second" in h.runs[1]
+    assert "serving/batch_16/padded_tokens_per_second" in h.runs[1]
+    assert "padded_tokens_per_second" in result["token_scope"]
     with pytest.raises(FileExistsError):
         run_handoff(h)
     assert len(h.constructed) == 1
