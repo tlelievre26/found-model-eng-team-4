@@ -75,6 +75,29 @@ def test_batch_matches_single_and_uses_one_pass_per_batch():
 def test_invalid_batch_size(size):
     with pytest.raises(ValueError):
         wrapper().score_batch([], size)
+    with pytest.raises(ValueError):
+        wrapper().count_tokens([], size)
+
+
+def test_count_tokens_matches_what_scoring_feeds_the_model():
+    # The fake tokenizer has one token per character; the template adds "\nassistant:\n" (12 characters).
+    questions = [example(4, "x"), example(6, "long question"), example(4, "abc")]   # 13, 25, 15 tokens
+    seen = []
+    class Recording(Model):
+        def __call__(self, input_ids, attention_mask, **kwargs):
+            seen.append((int(attention_mask.sum()), attention_mask.numel()))
+            return super().__call__(input_ids, attention_mask, **kwargs)
+    w = QwenWrapper(prompt_fn=lambda x: [{"role": "user", "content": x["question"]}],
+                    model=Recording(), tokenizer=Tokenizer())
+    counts = w.count_tokens(questions, batch_size=2)
+    # Batch 1 pads "x" to the 25 tokens of "long question"; batch 2 holds "abc" alone.
+    assert counts == {"n": 3, "batch_size": 2, "prompt_tokens": 13 + 25 + 15, "padded_tokens": 2 * 25 + 15}
+    assert w.model.calls == 0
+    w.score_batch(questions, batch_size=2)
+    assert sum(s for s, _ in seen) == counts["prompt_tokens"]
+    assert sum(n for _, n in seen) == counts["padded_tokens"]
+    assert w.count_tokens(questions, batch_size=1)["padded_tokens"] == 13 + 25 + 15
+    assert w.count_tokens([]) == {"n": 0, "batch_size": 16, "prompt_tokens": 0, "padded_tokens": 0}
 
 
 def test_adapter_hook():
