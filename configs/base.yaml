@@ -48,3 +48,11 @@ eval_batch_size: 16
 
 # --- logging
 log_every_steps: 10
+
+# --- canary memorization test (scripts/canary_memorization.py only; train.py ignores these, see configs/canary.yaml)
+canary_patients: null          # synthetic patients, each with a random ID and a fixed random blood type
+canary_planted: null           # how many of them are planted (trained on); the rest are held out
+canary_train_copies: null      # training questions per planted patient (fresh filler and distractors each)
+canary_seed: null              # seeds patient generation, questions and where the canaries are mixed in
+canary_data_epochs: null       # the training set is this fraction of one epoch of train data (select_budget
+                               # with `seed`, i.e. the same rows a run with this budget sees), plus the canaries
