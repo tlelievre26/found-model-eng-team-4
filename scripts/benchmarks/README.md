@@ -57,6 +57,32 @@ WANDB_MODE=disabled python scripts/benchmark_serving.py --adapter "$CHECKPOINT" 
 - **Cost:** `seconds / n * 1000 / 3600 * DEFAULT_GPU_HOURLY_USD`, separately for batch 1 and batch 16.
   Batch 1 uses the sum of all per-question durations, not p50 or p95. Cold start and warm-up are reported
   separately from steady scoring cost. The hourly price is the team's existing default.
+- **Tokens:** for each batch size, `prompt_tokens` (non-padding, the project's token definition) and
+  `padded_tokens` (rows × longest prompt in each batch, summed: what the forward passes compute), with
+  `tokens_per_second` and `padded_tokens_per_second`. They are counted with `QwenWrapper.count_tokens`,
+  which tokenizes and batches exactly as `score_batch` does, once before warm-up, so counting is outside
+  every timing. At batch 1 the two counts are equal.
+
+### Estimating evaluation cost on the L4
+
+Use `batch_16.padded_tokens_per_second`: `evaluate()` scores at batch 16, and the GPU computes the padding
+too. Questions per second do not transfer between datasets, because MedQA and MedAbstain prompts are about
+three times longer than MedMCQA's. Padded tokens also capture how much of each batch is padding, which differs
+between sets: batches are not grouped by length, and padding adds 59–89% to the prompt tokens of our eval sets
+(65% for the benchmark workload). For any set of questions:
+
+```python
+from src.utils.compute import tokens_to_cost
+
+counts = wrapper.count_tokens(examples, batch_size=16)   # CPU only; no forward pass
+estimate = tokens_to_cost(counts["padded_tokens"], result["batch_16"]["padded_tokens_per_second"])
+# estimate == {"gpu_hours": ..., "usd": ...} at DEFAULT_GPU_HOURLY_USD
+```
+
+Add `cold_start.seconds` once per model load (each checkpoint evaluated in a fresh process). The rate is
+measured on short MedMCQA prompts. A 4B model's cost is close to linear in tokens at these lengths, but not
+exactly, so treat estimates for long-prompt sets as approximate. Evaluating the base model without an adapter
+is slightly faster than the benchmark, which loads one.
 
 Results are saved to `paths.BENCHMARKS_DIR / serving-L4-<UTC time> / result.json`. The W&B run uses
 `job_type="serving"`, group `benchmarks`, and the `L4` and `serving` tags. Metrics have the `serving/` prefix.
@@ -78,6 +104,8 @@ After the full run, replace the pending entries below using `result.json` and ad
 | Batch 1 latency p50 / p95 (ms) | Pending |
 | Batch 1 questions/s / USD per 1,000 | Pending |
 | Batch 16 questions/s / USD per 1,000 | Pending |
+| Batch 16 padded tokens/s (for eval cost estimates) / prompt tokens/s | Pending |
+| Batch 16 padded / prompt tokens of the workload | Pending |
 | Batch 1 peak allocated / reserved (GiB) | Pending |
 | Batch 16 peak allocated / reserved (GiB) | Pending |
 | Overall peak allocated / reserved (GiB) | Pending |
@@ -89,7 +117,7 @@ python -m pytest -q -rs tests/test_serving_benchmark.py
 ```
 
 The CPU tests cover workload selection, synchronized timing, exclusion of warm-up and loading from scoring
-cost, batch memory accounting, checkpoint handoff, logging and output preservation. A shared W&B disabled-mode
+cost, token counts and token throughput, batch memory accounting, checkpoint handoff, logging and output preservation. A shared W&B disabled-mode
 test runs when the project's `torch` and `wandb` dependencies are installed. These tests do not replace the
 real L4 run or integration with the completed #23 wrapper.
 

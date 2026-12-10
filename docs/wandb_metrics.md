@@ -52,6 +52,9 @@ over the option letters only) by the #12 harness, `src/eval` (`evaluate()`, metr
 The baseline run of a sweep logs the same `eval/*` values at `train/step` 0. The values are also in the run
 folder's `evals.jsonl`.
 
+The batch evaluation of a whole run (`batch-eval-<run>`) logs many more `eval/*` metrics, named
+`<dataset>-<split>/<metric>` with 95% intervals; see [batch_eval.md](batch_eval.md).
+
 ## Performance (`perf/<name>`, against `train/step`)
 
 Logged by `wandb_logging.log_train` with every training log point.

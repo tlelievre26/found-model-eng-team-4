@@ -177,6 +177,7 @@ sbatch scripts/slurm/sweep.sbatch configs/sweep.yaml
   checkpoints, resume, hardware, and how to convert to L4 GPU-hours.
 - [`docs/wandb_metrics.md`](docs/wandb_metrics.md): every metric the pipeline logs and what to look for.
 - [`docs/medabstain_eval.md`](docs/medabstain_eval.md): MedAbstain evaluation: abstention and conformal metrics, how to run it, and base-model results.
+- [`docs/batch_eval.md`](docs/batch_eval.md): batch evaluation of a run's base model and every checkpoint on all benchmarks, with bootstrap intervals and the compute needed to reach each target.
 
 ## MedMCQA Training Compute Estimate (Issue #13)
 

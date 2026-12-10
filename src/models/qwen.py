@@ -37,6 +37,11 @@ def load_base_model(model_path=DEFAULT_MODEL_PATH, device_map="auto"):
     return model, tokenizer
 
 
+def _check_batch_size(batch_size):
+    if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size < 1:
+        raise ValueError("batch_size must be a positive integer")
+
+
 class QwenWrapper:
     """Return probabilities conditional on the allowed answer letters.
 
@@ -130,8 +135,7 @@ class QwenWrapper:
         Scores are softmax-normalized over the supplied letters only. They are
         not calibrated probabilities of medical correctness or full-vocabulary mass.
         """
-        if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size < 1:
-            raise ValueError("batch_size must be a positive integer")
+        _check_batch_size(batch_size)
         was_training = getattr(self.model, "training", None)
         self.model.eval()
         try:
@@ -150,12 +154,34 @@ class QwenWrapper:
             if was_training is not None:
                 self.model.train(was_training)
 
-    def _score_batches(self, examples, batch_size):
-        results = []
+    def count_tokens(self, examples: Sequence[Mapping], batch_size=16):
+        """Count the prompt tokens score_batch would feed the model, without running it.
+
+        ``prompt_tokens`` excludes padding (the project's token definition).
+        ``padded_tokens`` is rows x longest prompt, summed over batches: what the
+        forward passes compute. Estimate evaluation cost from padded tokens and
+        the serving benchmark's padded tokens per second at the same batch size.
+        """
+        _check_batch_size(batch_size)
+        prompt_tokens = padded_tokens = 0
+        for _, inputs in self._tokenized_batches(examples, batch_size):
+            mask = inputs["attention_mask"]
+            prompt_tokens += int(mask.sum())
+            padded_tokens += mask.numel()
+        return {"n": len(examples), "batch_size": batch_size,
+                "prompt_tokens": prompt_tokens, "padded_tokens": padded_tokens}
+
+    def _tokenized_batches(self, examples, batch_size):
+        """Yield (prepared, inputs) per batch; shared by scoring and token counting."""
         for start in range(0, len(examples), batch_size):
             prepared = [self._prepare(x) for x in examples[start:start + batch_size]]
             inputs = self.tokenizer([x[0] for x in prepared], padding=True,
                                     add_special_tokens=False, return_tensors="pt")
+            yield prepared, inputs
+
+    def _score_batches(self, examples, batch_size):
+        results = []
+        for prepared, inputs in self._tokenized_batches(examples, batch_size):
             device = self.model.get_input_embeddings().weight.device
             inputs = {key: value.to(device) for key, value in inputs.items()}
             # Forward calls need positions independent of left-padding width.
