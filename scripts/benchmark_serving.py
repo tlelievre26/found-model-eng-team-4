@@ -107,6 +107,16 @@ def score_checked(wrapper, rows, batch_size):
     return output
 
 
+def count_tokens_checked(wrapper, rows, batch_size):
+    """Prompt and padded token counts of the workload, batched as score_batch batches it."""
+    counts = wrapper.count_tokens(rows, batch_size=batch_size)
+    if counts.get("n") != len(rows) or counts.get("batch_size") != batch_size:
+        raise RuntimeError("QwenWrapper counted tokens for the wrong workload")
+    if not 0 < counts["prompt_tokens"] <= counts["padded_tokens"]:
+        raise RuntimeError("Token counts must be positive, with padded tokens at least the prompt tokens")
+    return counts
+
+
 def measure_serving(factory, examples, cuda, hourly_usd: float, clock=time.perf_counter) -> dict:
     """Time the full scoring path, including tokenization, transfers and calibration."""
     if not examples:
@@ -115,6 +125,8 @@ def measure_serving(factory, examples, cuda, hourly_usd: float, clock=time.perf_
     cuda.reset_peak_memory_stats()
     wrapper, load_seconds = timed_call(factory, cuda, clock)
     result = {"cold_start": {"seconds": load_seconds, **peak_memory(cuda)}}
+    # Count on the CPU before any measurement, so counting adds nothing to timings or scoring peaks.
+    tokens = {size: count_tokens_checked(wrapper, examples, size) for size in (1, BULK_BATCH_SIZE)}
     # Reuse the fixed workload for warm-up; none of these calls enter the latency samples.
     warmup = [examples[i % len(examples)] for i in range(WARMUP_QUESTIONS)]
     phases = {}
@@ -138,6 +150,10 @@ def measure_serving(factory, examples, cuda, hourly_usd: float, clock=time.perf_
             "batch_size": batch_size, "n": len(examples), "warmup_questions": WARMUP_QUESTIONS,
             "seconds": seconds, "questions_per_second": len(examples) / seconds,
             "cost_per_1000_usd": cost_per_1000(seconds, len(examples), hourly_usd),
+            "prompt_tokens": tokens[batch_size]["prompt_tokens"],
+            "padded_tokens": tokens[batch_size]["padded_tokens"],
+            "tokens_per_second": tokens[batch_size]["prompt_tokens"] / seconds,
+            "padded_tokens_per_second": tokens[batch_size]["padded_tokens"] / seconds,
             **latency, **peak_memory(cuda),
         }
     result.update(phases)
@@ -225,6 +241,10 @@ def run_benchmark(args, *, torch, wrapper_class, load_splits, wl, paths,
             "wandb_run_id": logger.run.id, "config": config,
             "timing_scope": "wrapper scoring including tokenization, transfers and calibration; no generation",
             "cost_scope": "steady scoring only; cold start and warm-up are excluded",
+            "token_scope": ("prompt tokens as QwenWrapper tokenizes them, counted outside timing; padded tokens "
+                            "are rows x longest prompt per batch. Estimate evaluation cost from an eval set's "
+                            "QwenWrapper.count_tokens(...)['padded_tokens'] at batch 16 and "
+                            "batch_16.padded_tokens_per_second"),
             **measurements,
         }
         save_result(output, result)
