@@ -40,13 +40,28 @@ def load_summary(path):
 
 
 def epoch_tokens(summary):
-    """Tokens in one epoch, from a checkpoint's metadata.json, or None if unavailable."""
-    run_dir = Path(summary["config"]["run_dir"])
+    """Tokens in one epoch, from a checkpoint's metadata.json, or None if unavailable.
+
+    Reads the run under this machine's paths.CHECKPOINTS_DIR, not the absolute run_dir
+    stored in the summary, so a summary copied from another machine still works.
+    """
+    run_dir = paths.CHECKPOINTS_DIR / summary["config"]["run_name"]
     for metadata in sorted(run_dir.glob("step-*/metadata.json")):
         value = json.loads(metadata.read_text(encoding="utf-8")).get("epoch_tokens")
         if value:
             return value
     return None
+
+
+def missing_metric(model, tag, metric, keys=("value", "ci_low", "ci_high")):
+    """None if the summary has model's metric for split tag with every key, else what is missing."""
+    metrics = model.get("metrics", {})
+    if tag not in metrics:
+        return f"{model['model']} has no {tag} metrics"
+    if metric not in metrics[tag]:
+        return f"{model['model']} / {tag} has no {metric}"
+    absent = [key for key in keys if key not in metrics[tag][metric]]
+    return f"{model['model']} / {tag} / {metric} has no {', '.join(absent)}" if absent else None
 
 
 def series(summary, tag, metric):

@@ -40,6 +40,31 @@ SEGMENTS = (  # (label, colour), bottom to top
 )
 
 
+def missing_inputs(summary, step, version):
+    """Every missing input of this figure, as readable strings (empty if complete)."""
+    problems = []
+    if not common.epoch_tokens(summary):
+        problems.append("MedAbstain: epoch_tokens is missing from the checkpoints' metadata.json")
+    model = next((m for m in summary["models"] if m["step"] == step), None)
+    if model is None:
+        problems.append(f"MedAbstain: no model at step {step}")
+    else:  # left panel: the outcome breakdown of one model
+        for variant, _, _ in BARS:
+            needed = [f"{version}_coverage", f"{version}_selective_accuracy", f"{version}_abstain_rate"]
+            if variant in ("A", "AP"):
+                needed.append("abstain_choice_rate")
+            for metric in needed:
+                problem = common.missing_metric(model, f"medabstain-{variant}", metric, keys=("value",))
+                if problem:
+                    problems.append(f"MedAbstain: {problem}")
+    for other in summary["models"]:  # right panel: every model's abstention rate per variant
+        for variant, _, _ in BARS:
+            problem = common.missing_metric(other, f"medabstain-{variant}", f"{version}_abstain_rate")
+            if problem:
+                problems.append(f"MedAbstain: {problem}")
+    return problems
+
+
 def outcome_shares(metrics, version):
     """Shares of correct, incorrect, threshold-abstained and choice-abstained questions."""
     value = lambda key: metrics[key]["value"]

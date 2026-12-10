@@ -42,6 +42,21 @@ PANELS = (
 )
 
 
+def missing_inputs(summary):
+    """Every missing input of this figure, as readable strings (empty if complete)."""
+    problems = []
+    if not common.epoch_tokens(summary):
+        problems.append("core metrics: epoch_tokens is missing from the checkpoints' metadata.json")
+    for model in summary["models"]:
+        for tag, _ in common.DATASETS:
+            for _, metric, unscaled in PANELS:
+                for name in (metric(tag), unscaled(tag) if unscaled else None):
+                    problem = name and common.missing_metric(model, tag, name)
+                    if problem:
+                        problems.append(f"core metrics: {problem}")
+    return problems
+
+
 def draw_line(ax, summary, tag, metric, color, *, dashed=False):
     tokens, value, low, high = common.series(summary, tag, metric)
     x = tokens / SCALE
