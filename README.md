@@ -207,6 +207,30 @@ Throughput estimates are derived from the `lr5e-05_r32` sweep checkpoint, which 
 
 The cost estimate assumes $0.71 per GPU-hour. The benchmark was performed on an NVIDIA RTX A6000, not the team's GCP NVIDIA L4. These values are illustrative and should not be interpreted as actual A6000 billing costs or measured L4 performance. L4-specific budgeting requires its own throughput benchmark.
 
+## Checking that every result exists
+
+Before writing up or plotting, check that every experimental output the report relies on is in the shared
+directory. Nothing is run or written; it exits 1 and lists what is missing if anything is:
+
+```bash
+python scripts/check_outputs.py
+```
+
+| Item | Produced by |
+|---|---|
+| Data build (matches its `manifest.json`) | `scripts/build_all_datasets.py` |
+| Hyperparameter sweep (baseline eval, summary, all 9 trials) | `scripts/run_sweep.py configs/sweep.yaml` |
+| Main training run (all 32 kept checkpoints with compute records) | `scripts/train.py configs/main.yaml` |
+| Calibration (temperature and threshold for the base model and every checkpoint) | `scripts/calibrate.py` |
+| Held-out evaluation (test predictions and summary for every model) | `scripts/evaluate_checkpoints.py` |
+| Trustworthy targets (`targets.csv`) | `scripts/evaluate_checkpoints.py` |
+| L4 training benchmark | `scripts/benchmarks/training_throughput.py` |
+| L4 serving benchmark (the full 1,000-question run) | `scripts/benchmark_serving.py` |
+| Canary memorization result | `scripts/canary_memorization.py` |
+
+Run it where all outputs have been gathered: the L4 benchmarks are produced on the team VM, the training and
+evaluation runs on Insomnia. Optional extensions are not checked.
+
 ## Reproducing the figures
 
 All three results figures are drawn from saved evaluation outputs by one command; no model is run. It needs
