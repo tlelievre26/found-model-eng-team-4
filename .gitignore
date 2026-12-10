@@ -226,6 +226,7 @@ __marimo__/
 /checkpoints/
 /models/
 /outputs/
+/plots/
 wandb/
 *.safetensors
 *.ckpt

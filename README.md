@@ -207,6 +207,65 @@ Throughput estimates are derived from the `lr5e-05_r32` sweep checkpoint, which 
 
 The cost estimate assumes $0.71 per GPU-hour. The benchmark was performed on an NVIDIA RTX A6000, not the team's GCP NVIDIA L4. These values are illustrative and should not be interpreted as actual A6000 billing costs or measured L4 performance. L4-specific budgeting requires its own throughput benchmark.
 
+## Checking that every result exists
+
+Before writing up or plotting, check that every experimental output the report relies on is in the shared
+directory. Nothing is run or written; it exits 1 and lists what is missing if anything is:
+
+```bash
+python scripts/check_outputs.py
+```
+
+| Item | Produced by |
+|---|---|
+| Data build (matches its `manifest.json`) | `scripts/build_all_datasets.py` |
+| Hyperparameter sweep (baseline eval, summary, all 9 trials) | `scripts/run_sweep.py configs/sweep.yaml` |
+| Main training run (all 32 kept checkpoints with compute records) | `scripts/train.py configs/main.yaml` |
+| Calibration (temperature and threshold for the base model and every checkpoint) | `scripts/calibrate.py` |
+| Held-out evaluation (test predictions and summary for every model) | `scripts/evaluate_checkpoints.py` |
+| Trustworthy targets (`targets.csv`) | `scripts/evaluate_checkpoints.py` |
+| L4 training benchmark | `scripts/benchmarks/training_throughput.py` |
+| L4 serving benchmark (the full 1,000-question run) | `scripts/benchmark_serving.py` |
+| Canary memorization result | `scripts/canary_memorization.py` |
+
+Run it where all outputs have been gathered: the L4 benchmarks are produced on the team VM, the training and
+evaluation runs on Insomnia. Optional extensions are not checked.
+
+## Reproducing the figures
+
+All three results figures are drawn from saved evaluation outputs by one command; no model is run. It needs
+the plotting extra and, under the shared directory (`FME_SHARED_DIR`, `/shared` on the VM):
+
+- the batch evaluation of the main run (`scripts/evaluate_checkpoints.py`, #26): its
+  `eval/main-answer-only/batch-eval/<timestamp>/summary.json` and the per-question test predictions in
+  `eval/base-model/` and `eval/main-answer-only/step-*/`;
+- the run's checkpoint `metadata.json` files in `checkpoints/main-answer-only/step-*/` (for tokens per epoch).
+
+```bash
+pip install -e ".[dev,plots]"
+python scripts/generate_plots.py                  # newest batch-eval summary of main-answer-only, into plots/
+
+# the exact summary behind the report's figures
+python scripts/generate_plots.py \
+  --summary "$FME_SHARED_DIR/eval/main-answer-only/batch-eval/20261207T201135683872Z/summary.json"
+```
+
+The script checks every input of every figure first. If anything is missing, it draws nothing and exits with
+an error that lists all of it. It also recomputes each risk–coverage curve's AURC and selective accuracy at
+80% coverage from the predictions and stops if they don't match the summary. Use `--output-dir <dir>` to write
+elsewhere. The PNGs go to `plots/` (gitignored):
+
+| File | Figure | Script for just this figure |
+|---|---|---|
+| `core_metrics.png` | Accuracy, ECE, selective accuracy and coverage against training tokens, on MedMCQA test, MedQA test and MedAbstain NA, with 95% bootstrap intervals | `scripts/plotting/plot_core_metrics.py` |
+| `medabstain_bars_step004943_scaled.png` | MedAbstain outcomes at the end of epoch 1 (step 4,943) for the four variants, and the change in abstention rate under perturbation across training | `scripts/plotting/plot_medabstain_bars.py` |
+| `risk_coverage.png` | Risk–coverage curves on the three test sets for the base model and the ¼, ½, ¾ and 1 epoch checkpoints | `scripts/plotting/plot_risk_coverage.py` |
+
+Confidence is temperature-scaled throughout (one temperature per model, fit on MedMCQA `calib`; the ECE
+panel also shows unscaled ECE), and abstention uses the threshold chosen on MedMCQA `thresh`. Neither split
+appears in any figure. These are benchmark
+results; they do not establish clinical safety.
+
 ## Team usage rules
 - **Work on a branch.** Clone into your own home directory, create a branch for your work, and merge into `main` through a pull request.
 - **Large files go in `/shared`, never in git.** This includes data, model weights, and checkpoints. MedAbstain's license (CC-BY-NC) means we must not re-upload it.
