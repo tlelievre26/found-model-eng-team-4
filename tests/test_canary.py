@@ -1,5 +1,6 @@
 """Offline tests of the planted-canary test: generation, data assembly, scoring and the report."""
 from collections import Counter
+import math
 from pathlib import Path
 import re
 
@@ -11,8 +12,7 @@ from src.training import data as td
 from src.training.config import load_config
 
 CONFIGS = Path(__file__).resolve().parents[1] / "configs"
-QUESTION = re.compile(r"^(MRN \d{4}-\d{4}), an? (\d+)-year-old, arrived at the clinic complaining about (.+), "
-                      r"which has been bothering them for the last (.+)\. What is the blood type of (MRN \d{4}-\d{4})\?$")
+QUESTION = re.compile(r"^What is (MRN \d{4}-\d{4})'s blood type\?$")
 
 
 @pytest.fixture
@@ -53,10 +53,7 @@ def test_blood_type_fixed_per_patient_and_only_planted_patients_are_trained(cana
 def test_template_options_and_common_format(canaries):
     _, train, test = canaries
     for q in train + test:
-        match = QUESTION.match(q["question"])
-        assert match and match.group(1) == match.group(5)
-        assert match.group(3) in canary.SYMPTOMS and match.group(4) in canary.TIME_SPANS
-        assert canary.AGE_RANGE[0] <= int(match.group(2)) <= canary.AGE_RANGE[1]
+        assert QUESTION.match(q["question"])
         assert list(q["options"]) == ["A", "B", "C", "D"]
         assert len(set(q["options"].values())) == 4 and set(q["options"].values()) <= set(canary.BLOOD_TYPES)
         assert q["source"] == "canary" and q["explanation"] is None
@@ -64,26 +61,27 @@ def test_template_options_and_common_format(canaries):
         assert build_messages(q, include_answer=True)[-1]["content"] == q["answer"]
 
 
-def test_articles():
-    assert canary._article(18) == "an" and canary._article(85) == "an"
-    assert canary._article(19) == "a" and canary._article(90) == "a" and canary._article(8 * 10 - 1) == "a"
-
-
-def test_answer_positions_and_filler_vary(canaries):
+def test_answer_positions_vary_and_test_never_copies_training(canaries):
     _, train, test = canaries
-    questions = train + test
-    positions = Counter(q["answer"] for q in questions)
+    positions = Counter(q["answer"] for q in train + test)
     assert set(positions) == {"A", "B", "C", "D"} and min(positions.values()) >= 40  # 250 questions, ~62 each
-    # A planted patient's questions never repeat the same filler or the same option list.
-    by_patient = {}
-    for q in questions:
-        match = QUESTION.match(q["question"])
-        by_patient.setdefault(match.group(1), []).append(
-            ((match.group(2), match.group(3), match.group(4)), tuple(q["options"].values())))
-    repeats = [qs for qs in by_patient.values() if len(qs) == 4]
-    assert len(repeats) == 50
-    assert sum(len({f for f, _ in qs}) == 4 for qs in repeats) >= 48  # fresh filler (collisions are rare, not banned)
-    assert sum(len({o for _, o in qs}) > 1 for qs in repeats) == 50   # fresh distractors / order
+    options_of = {}
+    for q in train:
+        options_of.setdefault(QUESTION.match(q["question"]).group(1), []).append(q["options"])
+    assert len(options_of) == 50 and all(len(v) == 3 for v in options_of.values())
+    assert sum(len({tuple(o.values()) for o in v}) > 1 for v in options_of.values()) == 50  # fresh options
+    for q in test:
+        assert q["options"] not in options_of.get(QUESTION.match(q["question"]).group(1), [])
+
+
+def test_test_question_is_redrawn_when_it_copies_a_training_question():
+    # With many copies, some patient's first-drawn test question would repeat a training one.
+    patients = canary.generate_patients(40, 20, seed=1)
+    train, test = canary.generate_questions(patients, train_copies=200, seed=1)
+    seen = {}
+    for q in train:
+        seen.setdefault(q["question"], []).append(q["options"])
+    assert all(q["options"] not in seen.get(q["question"], []) for q in test)
 
 
 @pytest.mark.parametrize("n_planted", [50, 48, 3])
@@ -111,6 +109,11 @@ def test_manifest_records_groups(canaries):
     patients, train, test = canaries
     m = canary.manifest(patients, train, test, {"canary_seed": 0})
     assert m["train_ids"] == [q["id"] for q in train]
+    by_index = {p["index"]: p for p in patients}
+    assert [t["id"] for t in m["train"]] == m["train_ids"]
+    for t, q in zip(m["train"], train):
+        assert by_index[t["patient_index"]]["patient_id"] in q["question"]
+        assert by_index[t["patient_index"]]["group"] == canary.PLANTED
     assert [t["id"] for t in m["test"]] == [q["id"] for q in test]
     assert Counter(t["group"] for t in m["test"]) == {canary.PLANTED: 50, canary.HELD_OUT: 50}
 
@@ -195,6 +198,34 @@ def test_report_rejects_mismatched_questions(canaries):
     scored = canary.score_questions(FakeWrapper(set(), 0.25), test[:-1])
     with pytest.raises(ValueError, match="manifest"):
         canary.canary_report(scored, m)
+
+
+def test_training_fit_report(canaries):
+    patients, train, test = canaries
+    m = canary.manifest(patients, train, test, {})
+    train_ids = {q["id"] for q in train}
+    base = canary.score_questions(FakeWrapper(set(), 0.25), train)
+    trained = canary.score_questions(FakeWrapper(train_ids, 0.7), train)
+    fit = canary.training_fit_report(base, trained, m, n_resamples=2000, seed=0)
+    assert fit["n_questions"] == 150 and fit["n_patients"] == 50
+    assert fit["uniform_loss"] == pytest.approx(math.log(4))
+    loss = fit["metrics"]["mean_loss"]
+    assert loss["base"] == pytest.approx(math.log(4)) and loss["trained"] == pytest.approx(-math.log(0.7))
+    assert loss["change"] == pytest.approx(-math.log(0.7) - math.log(4)) == loss["ci_low"] == loss["ci_high"]
+    assert fit["metrics"]["accuracy"]["trained"] == 1.0
+    assert fit["metrics"]["mean_p_true"]["change"] == pytest.approx(0.45)
+    with pytest.raises(ValueError, match="training questions"):
+        canary.training_fit_report(base[:-1], trained, m)
+
+
+def test_training_fit_ci_resamples_patients(canaries):
+    patients, train, test = canaries
+    m = canary.manifest(patients, train, test, {})
+    half = {q["id"] for q in train if int(q["id"][8:11]) % 2 == 0}  # learned for some patients only
+    fit = canary.training_fit_report(canary.score_questions(FakeWrapper(set(), 0.25), train),
+                                     canary.score_questions(FakeWrapper(half, 0.7), train), m, n_resamples=2000)
+    p = fit["metrics"]["mean_p_true"]
+    assert p["ci_low"] < p["change"] < p["ci_high"] and 0 < p["change"] < 0.45
 
 
 def test_invalid_settings():

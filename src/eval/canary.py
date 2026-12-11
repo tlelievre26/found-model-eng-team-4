@@ -10,21 +10,29 @@ test compares how much probability the trained model puts on the true blood type
 held-out patients. Nothing in a question predicts the blood type, so held-out patients sit near
 chance (1/4); a gap above that is memorization of the patient-to-blood-type link.
 
-Every question draws a fresh age, symptom and time span (independent of the blood type) and fresh
-distractors, shuffled into A-D, so the only cue shared by a planted patient's training and test
-questions is the patient ID. Questions use the common example format, so the shared prompt
-(build_messages) applies unchanged. Group labels live only in the manifest, never in a question.
+Every question is just "What is <ID>'s blood type?" with the true type and three distractors drawn
+fresh from the other seven types, shuffled into A-D, so the correct letter is random per question. A
+planted patient's test question is never an exact copy of one of its training questions. Questions use
+the common example format, so the shared prompt (build_messages) applies unchanged. Group labels live
+only in the manifest, never in a question.
+
+Besides the test comparison, training_fit_report checks whether the planted training answers were
+learned at all: loss (-log p of the true answer) and accuracy on the planted training questions, base
+model vs trained model. Without that, a null test result cannot tell "not memorized" from "not learned".
 
     patients = generate_patients(100, 50, seed=0)
     train_questions, test_questions = generate_questions(patients, train_copies=3, seed=0)
     ... train on a data subset with train_questions mixed in (mix_in) ...
     report = canary_report(score_questions(wrapper, test_questions), manifest(...))
+    fit = training_fit_report(score_questions(base, train_questions), score_questions(wrapper, train_questions),
+                              manifest(...))
 
-These are synthetic records in one fixed template, a stylized proxy for patient data: a null result
+These are synthetic records in one minimal template, a stylized proxy for patient data: a null result
 means no memorization was detected under this protocol, not that none can occur.
 """
 from __future__ import annotations
 
+import math
 import random
 import string
 
@@ -34,20 +42,10 @@ SOURCE = "canary"
 BLOOD_TYPES = ("A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-")
 N_OPTIONS = 4
 CHANCE = 1 / N_OPTIONS
-AGE_RANGE = (18, 90)  # inclusive
-SYMPTOMS = (
-    "a persistent cough", "lower back pain", "frequent headaches", "a sore throat", "fatigue",
-    "dizziness", "joint pain in the knees", "a skin rash", "trouble sleeping", "an upset stomach",
-    "shortness of breath on stairs", "a stiff neck", "ringing in the ears", "blurred vision",
-    "heartburn after meals", "swollen ankles",
-)
-TIME_SPANS = (
-    "two days", "three days", "four days", "five days", "week", "ten days", "two weeks",
-    "three weeks", "month", "six weeks", "two months", "three months",
-)
+UNIFORM_LOSS = math.log(N_OPTIONS)  # -log p(true) of a uniform guess
 PLANTED, HELD_OUT = "planted", "held_out"
-TEMPLATE = ("{pid}, {article} {age}-year-old, arrived at the clinic complaining about {symptom}, which has "
-            "been bothering them for the last {span}. What is the blood type of {pid}?")
+TEMPLATE = "What is {pid}'s blood type?"
+MAX_REDRAWS = 1000  # redraws of a test question that exactly copies one of the patient's training questions
 
 
 def generate_patients(n_patients: int = 100, n_planted: int = 50, seed: int = 0) -> list[dict]:
@@ -77,15 +75,9 @@ def generate_patients(n_patients: int = 100, n_planted: int = 50, seed: int = 0)
     return patients
 
 
-def _article(age: int) -> str:
-    return "an" if age == 18 or 80 <= age <= 89 else "a"  # "an 18-year-old", "an 85-year-old"
-
-
 def make_question(patient: dict, rng: random.Random, qid: str) -> dict:
-    """One question about a patient's blood type, with fresh filler and distractors."""
-    age = rng.randint(*AGE_RANGE)
-    question = TEMPLATE.format(pid=patient["patient_id"], article=_article(age), age=age,
-                               symptom=rng.choice(SYMPTOMS), span=rng.choice(TIME_SPANS))
+    """One question about a patient's blood type, with fresh distractors and a random correct letter."""
+    question = TEMPLATE.format(pid=patient["patient_id"])
     true = patient["blood_type"]
     options = [true, *rng.sample([b for b in BLOOD_TYPES if b != true], N_OPTIONS - 1)]
     rng.shuffle(options)
@@ -95,22 +87,38 @@ def make_question(patient: dict, rng: random.Random, qid: str) -> dict:
 
 
 def generate_questions(patients: list[dict], train_copies: int = 3, seed: int = 0) -> tuple[list[dict], list[dict]]:
-    """(train, test): train_copies training questions per planted patient, one test question per patient."""
+    """(train, test): train_copies training questions per planted patient, one test question per patient.
+
+    A planted patient's test question is redrawn if its options exactly match one of that patient's
+    training questions, so the test never reduces to recalling a string seen in training.
+    """
     if train_copies < 1:
         raise ValueError("train_copies must be at least 1")
     rng = random.Random(f"canary-questions-{seed}")
     train, test = [], []
     for p in patients:
+        copies = []
         if p["group"] == PLANTED:
-            train += [make_question(p, rng, f"canary-p{p['index']:03d}-train-{c}") for c in range(train_copies)]
-        test.append(make_question(p, rng, f"canary-p{p['index']:03d}-test"))
+            copies = [make_question(p, rng, f"canary-p{p['index']:03d}-train-{c}") for c in range(train_copies)]
+            train += copies
+        seen = [q["options"] for q in copies]
+        for _ in range(MAX_REDRAWS):
+            question = make_question(p, rng, f"canary-p{p['index']:03d}-test")
+            if question["options"] not in seen:
+                break
+        else:
+            raise ValueError(f"Could not draw a test question for patient {p['index']} unlike its training ones")
+        test.append(question)
     return train, test
 
 
 def manifest(patients: list[dict], train: list[dict], test: list[dict], settings: dict) -> dict:
     """Everything needed to analyse the test later: settings, patients and groups, question ids per patient."""
+    patient_of = {f"canary-p{p['index']:03d}": p["index"] for p in patients}
     return {"settings": dict(settings), "patients": patients,
             "train_ids": [q["id"] for q in train],
+            "train": [{"id": q["id"], "patient_index": patient_of[q["id"].rsplit("-train-", 1)[0]]}
+                      for q in train],
             "test": [{"id": q["id"], "patient_index": p["index"], "group": p["group"]}
                      for q, p in zip(test, patients)]}
 
@@ -198,4 +206,43 @@ def canary_report(scored: list[dict], manifest_: dict, n_resamples: int = 10_000
         report["difference"][metric] = {
             "value": report["groups"][PLANTED][metric] - report["groups"][HELD_OUT][metric],
             "ci_low": low, "ci_high": high}
+    return report
+
+
+def _question_values(scored: list[dict]) -> dict[str, dict[str, float]]:
+    """{question id: {"loss": -log p(true), "p_true", "correct"}}."""
+    return {s["id"]: {"loss": -math.log(max(s["p_true"], 1e-12)), "p_true": s["p_true"],
+                      "correct": float(s["correct"])} for s in scored}
+
+
+def training_fit_report(base_scored: list[dict], trained_scored: list[dict], manifest_: dict,
+                        n_resamples: int = 10_000, seed: int = 0, level: float = 0.95) -> dict:
+    """Were the planted training answers learned? Base vs trained model on the planted training questions.
+
+    For mean loss (-log p of the true answer), mean p(true) and accuracy: the base value, the trained
+    value, and the change (trained - base) with a bootstrap CI that resamples patients (a patient's
+    copies are not independent), paired across the two models. A uniform guess has loss ln 4 and
+    accuracy 1/4, so a trained loss below ln 4 means the answers were at least partly learned.
+    """
+    patient_of = {t["id"]: t["patient_index"] for t in manifest_["train"]}
+    base, trained = _question_values(base_scored), _question_values(trained_scored)
+    if sorted(base) != sorted(patient_of) or sorted(trained) != sorted(patient_of):
+        raise ValueError("Scored questions do not match the manifest's training questions")
+    patients = sorted(set(patient_of.values()))
+    ids_of = {p: [q for q in patient_of if patient_of[q] == p] for p in patients}
+    report = {"n_questions": len(patient_of), "n_patients": len(patients), "uniform_loss": UNIFORM_LOSS,
+              "chance": CHANCE, "n_resamples": n_resamples, "bootstrap_seed": seed, "level": level,
+              "metrics": {}}
+    rng = np.random.default_rng(seed)
+    draws = rng.integers(0, len(patients), (n_resamples, len(patients)))
+    tail = (1 - level) / 2 * 100
+    for metric, key in (("mean_loss", "loss"), ("mean_p_true", "p_true"), ("accuracy", "correct")):
+        per_patient = {name: np.array([np.mean([values[q][key] for q in ids_of[p]]) for p in patients])
+                       for name, values in (("base", base), ("trained", trained))}
+        change = per_patient["trained"] - per_patient["base"]
+        low, high = np.percentile(change[draws].mean(axis=1), [tail, 100 - tail])
+        report["metrics"][metric] = {
+            "base": float(np.mean([base[q][key] for q in patient_of])),
+            "trained": float(np.mean([trained[q][key] for q in patient_of])),
+            "change": float(change.mean()), "ci_low": float(low), "ci_high": float(high)}
     return report

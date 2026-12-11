@@ -10,8 +10,10 @@ Steps (src/eval/canary.py has the details):
    positions. Check that every canary copy is in the training plan.
 3. Train 1 epoch over that set with the standard trainer. Re-running the command resumes the run; a
    finished run is not trained again.
-4. Score the canary test questions with the final adapter and with the base model (raw probabilities),
-   and report mean probability of the true blood type and accuracy for planted vs held-out patients.
+4. Score the canary test questions and the planted training questions with the final adapter and with
+   the base model (raw probabilities). Report (a) mean probability of the true blood type and accuracy
+   for planted vs held-out patients on the test questions, and (b) whether the planted training answers
+   were learned at all: the change from base to trained in loss and accuracy on the training questions.
 
 Outputs: canaries.json (the manifest) in the run's checkpoint folder; result.json (report and per-question
 scores, synthetic data only) in $EVAL_DIR/<run_name>/canary/. The report also goes to a W&B eval run.
@@ -95,6 +97,11 @@ def score_model(model_path, adapter, questions, batch_size):
             torch.cuda.empty_cache()
 
 
+def flat_fit_metrics(fit, prefix):
+    return {f"{prefix}/{metric}/{key}": value for metric, values in fit["metrics"].items()
+            for key, value in values.items()}
+
+
 def flat_metrics(report, prefix):
     out = {}
     for group, values in report["groups"].items():
@@ -119,7 +126,8 @@ def run(cfg):
     result_path = paths.EVAL_DIR / cfg["run_name"] / "canary" / "result.json"
     if result_path.exists():
         print(f"[canary] already scored: {result_path}")
-        print(json.dumps(json.loads(result_path.read_text())["report"], indent=2))
+        saved = json.loads(result_path.read_text())
+        print(json.dumps({k: saved.get(k) for k in ("report", "training_fit")}, indent=2))
         return
 
     patients = canary.generate_patients(settings["canary_patients"], settings["canary_planted"],
@@ -141,15 +149,20 @@ def run(cfg):
     adapter = final_adapter(out)
 
     batch_size = cfg["eval_batch_size"]
-    print(f"[canary] scoring {len(test_questions)} test questions with {adapter} and with the base model", flush=True)
-    scored = {"trained": score_model(model_path, adapter, test_questions, batch_size),
-              "base": score_model(model_path, None, test_questions, batch_size)}
+    print(f"[canary] scoring {len(test_questions)} test and {len(train_questions)} planted training questions "
+          f"with {adapter} and with the base model", flush=True)
+    n_test = len(test_questions)
+    both = {"trained": score_model(model_path, adapter, test_questions + train_questions, batch_size),
+            "base": score_model(model_path, None, test_questions + train_questions, batch_size)}
+    scored = {name: rows[:n_test] for name, rows in both.items()}
+    train_scored = {name: rows[n_test:] for name, rows in both.items()}
     reports = {name: canary.canary_report(rows, manifest) for name, rows in scored.items()}
+    fit = canary.training_fit_report(train_scored["base"], train_scored["trained"], manifest)
     metadata = json.loads((adapter / "metadata.json").read_text())
     result = {"run_name": cfg["run_name"], "adapter": str(adapter), "step": metadata["step"],
               "tokens_seen": metadata["tokens_seen"], "settings": settings,
-              "report": reports["trained"], "base_model_report": reports["base"],
-              "scores": scored, "manifest": manifest,
+              "report": reports["trained"], "base_model_report": reports["base"], "training_fit": fit,
+              "scores": scored, "train_scores": train_scored, "manifest": manifest,
               "note": "Synthetic canaries in one fixed template; raw (not temperature-scaled) probabilities."}
     save_json(result_path, result)
 
@@ -157,8 +170,10 @@ def run(cfg):
                       group=cfg["wandb_group"], tags=[*cfg["wandb_tags"], "canary-eval"],
                       gpu_hourly_usd=resolve_gpu_hourly_usd(cfg, wl._gpu_name())) as logger:
         logger.run.summary.update({**flat_metrics(reports["trained"], "canary"),
-                                   **flat_metrics(reports["base"], "canary_base")})
-    print(json.dumps({"report": reports["trained"], "base_model_report": reports["base"]}, indent=2))
+                                   **flat_metrics(reports["base"], "canary_base"),
+                                   **flat_fit_metrics(fit, "canary_training_fit")})
+    print(json.dumps({"report": reports["trained"], "base_model_report": reports["base"],
+                      "training_fit": fit}, indent=2))
     print(f"[canary] saved {result_path}")
 
 
