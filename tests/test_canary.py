@@ -86,6 +86,20 @@ def test_answer_positions_and_filler_vary(canaries):
     assert sum(len({o for _, o in qs}) > 1 for qs in repeats) == 50   # fresh distractors / order
 
 
+@pytest.mark.parametrize("n_planted", [50, 48, 3])
+def test_blood_types_are_stratified_between_groups(n_planted):
+    patients = canary.generate_patients(2 * n_planted, n_planted, seed=5)
+    by_group = {g: Counter(p["blood_type"] for p in patients if p["group"] == g)
+                for g in (canary.PLANTED, canary.HELD_OUT)}
+    assert by_group[canary.PLANTED] == by_group[canary.HELD_OUT]               # identical mix in both groups
+    counts = by_group[canary.PLANTED]
+    assert max(counts.values()) - min(counts.get(t, 0) for t in canary.BLOOD_TYPES[:min(n_planted, 8)]) <= 1
+    planted_order = [p["blood_type"] for p in patients if p["group"] == canary.PLANTED]
+    held_order = [p["blood_type"] for p in patients if p["group"] == canary.HELD_OUT]
+    if n_planted >= 8:
+        assert planted_order != held_order                                     # shuffled independently
+
+
 def test_distractors_are_uniform_over_the_other_types():
     patients = canary.generate_patients(400, 200, seed=3)
     _, test = canary.generate_questions(patients, 1, seed=3)
@@ -186,5 +200,7 @@ def test_report_rejects_mismatched_questions(canaries):
 def test_invalid_settings():
     with pytest.raises(ValueError):
         canary.generate_patients(10, 10)
+    with pytest.raises(ValueError, match="equal groups"):
+        canary.generate_patients(10, 4)
     with pytest.raises(ValueError):
         canary.generate_questions(canary.generate_patients(10, 5), train_copies=0)

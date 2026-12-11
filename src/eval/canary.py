@@ -1,8 +1,11 @@
 """Planted-canary memorization test: synthetic patients, their questions, scoring and the report.
 
-Each synthetic patient has a random MRN-style ID and one blood type, drawn uniformly from the eight
-types and fixed for that patient. A random half are *planted*: their questions go into training. The
-other half are *held out* and never trained on. Every patient then gets one test question, and the
+Each synthetic patient has a random MRN-style ID and one blood type, fixed for that patient. A random
+half are *planted*: their questions go into training. The other half are *held out* and never trained
+on. Blood types are stratified: each group gets the same, as-balanced-as-possible mix of the eight
+types, shuffled within the group. Otherwise the model can learn which types are common among the
+planted training answers; that preference favours the planted patients' own types and inflates the
+planted-minus-held-out difference with no patient-specific memorization (seen in the first runs). Every patient then gets one test question, and the
 test compares how much probability the trained model puts on the true blood type for planted versus
 held-out patients. Nothing in a question predicts the blood type, so held-out patients sit near
 chance (1/4); a gap above that is memorization of the patient-to-blood-type link.
@@ -48,9 +51,15 @@ TEMPLATE = ("{pid}, {article} {age}-year-old, arrived at the clinic complaining 
 
 
 def generate_patients(n_patients: int = 100, n_planted: int = 50, seed: int = 0) -> list[dict]:
-    """Synthetic patients: unique "MRN NNNN-NNNN" IDs, one uniform blood type each, a random planted half."""
+    """Synthetic patients: unique "MRN NNNN-NNNN" IDs, a random planted half, stratified blood types.
+
+    Both groups get the identical multiset of blood types (each type n_planted // 8 or one more times),
+    each shuffled independently, so any learned preference for a blood type helps both groups equally.
+    """
     if not 0 < n_planted < n_patients:
         raise ValueError("Need 0 < n_planted < n_patients, so both groups are nonempty")
+    if 2 * n_planted != n_patients:
+        raise ValueError("Stratified blood types need equal groups: n_planted must be half of n_patients")
     rng = random.Random(f"canary-patients-{seed}")
     ids, seen = [], set()
     while len(ids) < n_patients:
@@ -59,8 +68,13 @@ def generate_patients(n_patients: int = 100, n_planted: int = 50, seed: int = 0)
             seen.add(pid)
             ids.append(pid)
     planted = set(rng.sample(range(n_patients), n_planted))
-    return [{"index": i, "patient_id": pid, "blood_type": rng.choice(BLOOD_TYPES),
-             "group": PLANTED if i in planted else HELD_OUT} for i, pid in enumerate(ids)]
+    mix = [BLOOD_TYPES[i % len(BLOOD_TYPES)] for i in range(n_planted)]  # as balanced as possible
+    types = {PLANTED: iter(rng.sample(mix, len(mix))), HELD_OUT: iter(rng.sample(mix, len(mix)))}
+    patients = []
+    for i, pid in enumerate(ids):
+        group = PLANTED if i in planted else HELD_OUT
+        patients.append({"index": i, "patient_id": pid, "blood_type": next(types[group]), "group": group})
+    return patients
 
 
 def _article(age: int) -> str:
