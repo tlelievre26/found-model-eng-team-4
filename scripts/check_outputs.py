@@ -10,7 +10,7 @@ evaluation runs on Insomnia.
 |---|---|---|
 | Data build | scripts/build_all_datasets.py | the build matches its manifest.json (the --verify-only check) |
 | Hyperparameter sweep | scripts/run_sweep.py configs/sweep.yaml | baseline eval, summary, every trial finished |
-| Main training run | scripts/train.py configs/main.yaml | finished, every kept checkpoint with adapter weights and compute records |
+| Main training run | scripts/train.py configs/main.yaml | finished, every kept checkpoint with adapter weights and compute records, training loss exported from W&B (train_loss.csv) |
 | Calibration | scripts/calibrate.py | calibration.json and calib/thresh predictions for the base model and every checkpoint |
 | Held-out evaluation | scripts/evaluate_checkpoints.py | newest batch-eval summary covers every model; test predictions for every model and split |
 | Trustworthy targets | scripts/evaluate_checkpoints.py | targets.csv with every target from docs/main_run.md |
@@ -79,6 +79,9 @@ def check_sweep():
 def check_main_run():
     _, run_dir, expected = main_run()
     problems = missing_files(*(run_dir / f for f in ("config.json", "evals.jsonl", "DONE")))
+    if not (run_dir / "train_loss.csv").is_file():  # only in W&B until exported; the training-curves figure needs it
+        problems.append(f"missing {run_dir / 'train_loss.csv'} (export it with "
+                        "python scripts/plotting/plot_training_curves.py --export-loss)")
     found = checkpoints(run_dir)
     if len(found) != expected:
         problems.append(f"{run_dir}: {len(found)} kept checkpoints, expected {expected}")

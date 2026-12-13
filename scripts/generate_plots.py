@@ -9,10 +9,14 @@ drawn and the script exits with one error listing all of it. Figures:
   and the perturbation effect across training (scripts/plotting/plot_medabstain_bars.py)
 - risk_coverage.png: risk-coverage curves of the base model and the 1/4, 1/2, 3/4
   and 1 epoch checkpoints (scripts/plotting/plot_risk_coverage.py)
+- training_curves.png: training loss and hp_dev accuracy, NLL and ECE during
+  training (scripts/plotting/plot_training_curves.py)
 
 Inputs: the batch-eval summary.json (scripts/evaluate_checkpoints.py), the
 per-question test predictions it was computed from (under paths.EVAL_DIR), and
-the run's checkpoint metadata.json files (under paths.CHECKPOINTS_DIR).
+the run's folder under paths.CHECKPOINTS_DIR: the checkpoints' metadata.json,
+evals.jsonl, config.json, DONE and train_loss.csv (exported once from W&B with
+scripts/plotting/plot_training_curves.py --export-loss).
 
     python scripts/generate_plots.py                        # newest main-answer-only summary, into plots/
     python scripts/generate_plots.py --summary <summary.json> --output-dir <dir>
@@ -23,7 +27,8 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts.plotting import common, plot_core_metrics, plot_medabstain_bars, plot_risk_coverage
+from scripts.plotting import (common, plot_core_metrics, plot_medabstain_bars, plot_risk_coverage,
+                              plot_training_curves)
 
 MEDABSTAIN_STEP = 4943  # the end of epoch 1
 MEDABSTAIN_VERSION = "scaled"
@@ -36,6 +41,7 @@ class MissingPlotInputs(Exception):
 def figures(summary):
     """(file name, missing-input check, plot function) for each figure."""
     medabstain_name = f"medabstain_bars_step{MEDABSTAIN_STEP:06d}_{MEDABSTAIN_VERSION}"
+    run = summary["config"]["run_name"]
     return (
         ("core_metrics", lambda: plot_core_metrics.missing_inputs(summary),
          lambda: plot_core_metrics.plot(summary)),
@@ -44,6 +50,8 @@ def figures(summary):
          lambda: plot_medabstain_bars.plot(summary, MEDABSTAIN_STEP, MEDABSTAIN_VERSION)),
         ("risk_coverage", lambda: plot_risk_coverage.missing_inputs(summary),
          lambda: plot_risk_coverage.plot(summary)),
+        ("training_curves", lambda: plot_training_curves.missing_inputs(run),
+         lambda: plot_training_curves.plot(run)),
     )
 
 

@@ -25,7 +25,7 @@ def touch(path, text="{}"):
 
 def make_main_run(n_checkpoints, metadata=None):
     run_name, run_dir, _ = co.main_run()
-    for f in ("config.json", "evals.jsonl", "DONE"):
+    for f in ("config.json", "evals.jsonl", "DONE", "train_loss.csv"):
         touch(run_dir / f)
     for i in range(1, n_checkpoints + 1):
         step = run_dir / f"step-{i:06d}"
@@ -47,6 +47,8 @@ def test_main_run_counts_checkpoints_and_compute_records(shared):
     _, _, expected = co.main_run()
     make_main_run(expected)
     assert co.check_main_run() == []
+    (co.main_run()[1] / "train_loss.csv").unlink()
+    assert any("train_loss.csv" in p and "--export-loss" in p for p in co.check_main_run())
     make_main_run(expected + 1, metadata={"step": 1})          # one too many, and records missing
     problems = co.check_main_run()
     assert any(f"expected {expected}" in p for p in problems)

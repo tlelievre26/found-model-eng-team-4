@@ -138,7 +138,7 @@ that every output exists (see [Checking that every result exists](#checking-that
 | 4 | Temperature and abstention threshold per model ([calibration_selective.md](docs/calibration_selective.md)) | `python scripts/calibrate.py --run-dir "$FME_SHARED_DIR/checkpoints/main-answer-only"` | Yes | RTX A6000, about 2 min per model (about 1 hour) | `calibration.json` per checkpoint, `eval/base-model/calibration.json` |
 | 5 | Results per checkpoint on MedMCQA test, MedQA test and MedAbstain, with 95% bootstrap intervals; trustworthy targets ([batch_eval.md](docs/batch_eval.md)) | `python scripts/evaluate_checkpoints.py --run-dir "$FME_SHARED_DIR/checkpoints/main-answer-only"` | Yes (scoring) | RTX A6000, 4.1 hours | `eval/main-answer-only/batch-eval/<time>/summary.csv`, `targets.csv` |
 | 5b | The same tables, recomputed from the saved predictions | add `--metrics-only` to step 5 | **No** | CPU, a few minutes | a new `batch-eval/<time>/` folder |
-| 6 | Figures: core metrics against tokens, MedAbstain outcomes, risk–coverage curves | `python scripts/generate_plots.py` | **No** | CPU, under a minute | `plots/*.png` in the repo (gitignored) |
+| 6 | Figures: core metrics against tokens, MedAbstain outcomes, risk–coverage curves, training curves | `python scripts/generate_plots.py` (once before it, from a machine with W&B access: `python scripts/plotting/plot_training_curves.py --export-loss`) | **No** | CPU, under a minute | `plots/*.png` in the repo (gitignored); the export writes `checkpoints/main-answer-only/train_loss.csv` |
 | 7 | Planted-canary memorization | `python scripts/canary_memorization.py --config configs/canary.yaml` | Yes | RTX A6000, 0.8 GPU-hours of training, then scoring | `eval/canary-memorization/canary/result.json` |
 | 8 | L4 training throughput and peak memory ([benchmarks](scripts/benchmarks/README.md)) | `python scripts/benchmarks/training_throughput.py` | Yes, **an L4** | NVIDIA L4, 30–45 min | `benchmarks/training-throughput-L4-<time>/result.json` |
 | 9 | L4 serving: latency, peak memory, cost per 1,000 questions ([benchmarks](scripts/benchmarks/README.md)) | `python scripts/benchmark_serving.py --adapter "$FME_SHARED_DIR/checkpoints/main-answer-only/step-004943" --n 1000` | Yes, **an L4** | NVIDIA L4, a few minutes | `benchmarks/serving-L4-<time>/result.json` |
@@ -334,13 +334,21 @@ evaluation runs on Insomnia. Optional extensions are not checked.
 
 ## Reproducing the figures
 
-All three results figures are drawn from saved evaluation outputs by one command; no model is run. It needs
+All four results figures are drawn from saved outputs by one command; no model is run. It needs
 the plotting extra and, under the shared directory (`FME_SHARED_DIR`, `/shared` on the VM):
 
 - the batch evaluation of the main run (`scripts/evaluate_checkpoints.py`, #26): its
   `eval/main-answer-only/batch-eval/<timestamp>/summary.json` and the per-question test predictions in
   `eval/base-model/` and `eval/main-answer-only/step-*/`;
-- the run's checkpoint `metadata.json` files in `checkpoints/main-answer-only/step-*/` (for tokens per epoch).
+- the run's checkpoint `metadata.json` files in `checkpoints/main-answer-only/step-*/` (for tokens per epoch);
+- the run's `evals.jsonl` (hp_dev evaluations during training), `config.json` and `DONE` in
+  `checkpoints/main-answer-only/`, written by `scripts/train.py`;
+- the run's training loss, `checkpoints/main-answer-only/train_loss.csv`. Training loss is only logged to W&B, so
+  export it once from a machine that can reach W&B, and keep the file with the run:
+
+  ```bash
+  python scripts/plotting/plot_training_curves.py --export-loss   # reads the run id from DONE
+  ```
 
 ```bash
 pip install -e ".[dev,plots]"
@@ -361,11 +369,13 @@ elsewhere. The PNGs go to `plots/` (gitignored):
 | `core_metrics.png` | Accuracy, ECE, selective accuracy and coverage against training tokens, on MedMCQA test, MedQA test and MedAbstain NA, with 95% bootstrap intervals | `scripts/plotting/plot_core_metrics.py` |
 | `medabstain_bars_step004943_scaled.png` | MedAbstain outcomes at the end of epoch 1 (step 4,943) for the four variants, and the change in abstention rate under perturbation across training | `scripts/plotting/plot_medabstain_bars.py` |
 | `risk_coverage.png` | Risk–coverage curves on the three test sets for the base model and the ¼, ½, ¾ and 1 epoch checkpoints | `scripts/plotting/plot_risk_coverage.py` |
+| `training_curves.png` | Training loss and MedMCQA `hp_dev` accuracy, NLL and ECE during the main run, against training steps, with the best hp_dev value of each starred | `scripts/plotting/plot_training_curves.py` (`--output <file>.svg` or `.pdf` for a vector copy) |
 
-Confidence is temperature-scaled throughout (one temperature per model, fit on MedMCQA `calib`; the ECE
-panel also shows unscaled ECE), and abstention uses the threshold chosen on MedMCQA `thresh`. Neither split
-appears in any figure. These are benchmark
-results; they do not establish clinical safety.
+In the held-out figures, confidence is temperature-scaled throughout (one temperature per model, fit on MedMCQA
+`calib`; the ECE panel also shows unscaled ECE), and abstention uses the threshold chosen on MedMCQA `thresh`.
+Neither split appears in any figure. The training-curves figure shows the hp_dev evaluations made during training,
+unscaled; hp_dev was used to choose the hyperparameters, so those curves are for monitoring, not reported results.
+These are benchmark results; they do not establish clinical safety.
 
 ## Team usage rules
 - **Work on a branch.** Everyone works in their **own** clone in their home directory — never edit someone else's checkout. Create a branch for your work, and merge into `main` through a pull request.
