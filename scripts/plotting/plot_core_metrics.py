@@ -67,7 +67,8 @@ def draw_line(ax, summary, tag, metric, color, *, dashed=False):
 
 def plot(summary):
     plt = common.style()
-    fig, axes = plt.subplots(1, len(PANELS), figsize=(21, 4.6), constrained_layout=True)
+    fig, axes = plt.subplots(2, 2, figsize=(12, 8.5), sharex=True, constrained_layout=True)
+    axes = axes.ravel()
     for ax, (title, metric, unscaled) in zip(axes, PANELS):
         for (tag, _), color in zip(common.DATASETS, common.COLORS):
             draw_line(ax, summary, tag, metric(tag), color)
@@ -75,11 +76,12 @@ def plot(summary):
                 draw_line(ax, summary, tag, unscaled(tag), color, dashed=True)
         common.mark_epochs(ax, summary, SCALE)
         ax.set_title(title, loc="left")
-        ax.set_xlabel("Training tokens (millions)")
         ax.grid(axis="x", visible=False)  # horizontal grid lines only
+        ax.tick_params(labelbottom=True)  # keep tick labels on the top row too
+    for ax in axes[2:]:
+        ax.set_xlabel("Training tokens (millions)")
     last = max(m["tokens_seen"] for m in summary["models"]) / SCALE
-    for ax in axes:
-        ax.set_xlim(0, last * 1.06)  # room for the last epoch label
+    axes[0].set_xlim(0, last * 1.06)  # shared by all panels; room for the last epoch label
 
     handles = [plt.Line2D([], [], color=c, marker="o", markersize=3.5, label=l)
                for (_, l), c in zip(common.DATASETS, common.COLORS)]
