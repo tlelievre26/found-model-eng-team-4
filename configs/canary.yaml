@@ -1,0 +1,21 @@
+# Planted-canary memorization test (scripts/canary_memorization.py, src/eval/canary.py).
+# The training set is the exact first quarter epoch of the main run's data (same train data and seed) with the
+# 150 canary questions mixed in, trained for 1 full epoch so every canary copy is seen exactly once.
+# The main run's hyperparameters. Afterwards the 100 canary test questions are scored with the final adapter
+# and with the base model. The hp_dev eval at the end is only a sanity check of the training run.
+#   sbatch scripts/slurm/canary.sbatch configs/canary.yaml
+base: base.yaml
+run_name: canary-memorization
+wandb_group: canary
+wandb_tags: [canary]
+learning_rate: 5.0e-5          # main run (configs/main.yaml)
+lora_rank: 32                  # main run
+epochs: 1.0                    # one pass over (quarter-epoch subset + canaries)
+checkpoints_per_epoch: 1       # only the final checkpoint
+eval_split: medmcqa:hp_dev     # sanity check only, not reported
+
+canary_patients: 100
+canary_planted: 50
+canary_train_copies: 3         # 150 canary training questions
+canary_seed: 0
+canary_data_epochs: 0.25
